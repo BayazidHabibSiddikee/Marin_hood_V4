@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import type { User } from 'firebase/auth';
-import { Heart, LayoutGrid, Layers, LogOut, Radio } from 'lucide-react';
+import { Heart, LayoutGrid, Layers, LogIn, LogOut, Radio } from 'lucide-react';
 import { MarinDesktopScene } from './three/MarinDesktopScene';
 import {
   INITIAL_DESKTOP_ITEMS,
@@ -36,11 +36,11 @@ import type {
 } from './types/desktop';
 import { DesktopWindows } from './components/DesktopWindows';
 import { BottomDock } from './components/BottomDock';
-import { SignedOutLanding } from './components/SignedOutLanding';
 import { WorkspaceConfirmModal } from './components/WorkspaceConfirmModal';
 import type { WorkspaceSnapshot } from './components/WorkspaceHubPanel';
 import { soundEngine } from './utils/sound';
 import { WebcamMirrorTracker } from './utils/mirrorTracker';
+import { speakMarinVoice, stopMarinVoice } from './utils/voiceSpeech';
 import {
   buildDailySchedule,
   getActiveScheduleSlot,
@@ -125,11 +125,8 @@ export default function App() {
   const audioUrlRef = useRef<string | null>(null);
   const topZRef = useRef(20);
 
-  // Google Workspace Authentication State
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [needsAuth, setNeedsAuth] = useState(false);
+  // Optional Google Workspace Authentication State (never blocks Marin OS)
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [workspaceUser, setWorkspaceUser] = useState<User | null>(null);
   const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<WorkspaceHubTab>('gmail');
@@ -233,6 +230,12 @@ export default function App() {
   const [activeCamera, setActiveCamera] = useState<CameraPresetId>('desktop');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
+  const [xrMode, setXrMode] = useState<'none' | 'vr' | 'ar'>('none');
+  const [xrSupport, setXrSupport] = useState<{ vr: boolean; ar: boolean }>({
+    vr: false,
+    ar: false,
+  });
   const [autonomousMode, setAutonomousMode] = useState(true);
   const [autoSchedule, setAutoSchedule] = useState(true);
   const [simWeather, setSimWeather] = useState<SimulatedWeatherPreset>('live');
@@ -242,7 +245,7 @@ export default function App() {
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [affection, setAffection] = useState(55);
   const [speech, setSpeech] = useState(
-    'Hey cutie~ Welcome to Marin OS! Come play 7 physical games with me, check my time & weather schedule, or film today’s YouTube vlog!'
+    'Hey cutie~ Welcome to Marin OS! Talk to me with your mic, try VR/AR mode, or play 7 physical games together!'
   );
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -285,25 +288,21 @@ export default function App() {
   userRef.current = workspaceUser;
   const snapshotRef = useRef(workspaceSnapshot);
   snapshotRef.current = workspaceSnapshot;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const voiceReplyRef = useRef(voiceReplyEnabled);
+  voiceReplyRef.current = voiceReplyEnabled;
 
-  // Initialize Firebase + Google Workspace OAuth
+  // Initialize Firebase + Google Workspace OAuth silently without blocking startup
   useEffect(() => {
     const unsub = initWorkspaceAuth(
       (user, token) => {
         setWorkspaceUser(user);
         setWorkspaceToken(token);
-        setNeedsAuth(false);
-        setIsCheckingAuth(false);
-        setAuthNotice(null);
       },
       (existingUser) => {
         setWorkspaceUser(existingUser);
         setWorkspaceToken(null);
-        setNeedsAuth(true);
-        setIsCheckingAuth(false);
-        if (existingUser) {
-          setAuthNotice('Session refreshed — please click Sign in with Google to reconnect Workspace.');
-        }
       }
     );
     return () => unsub();
@@ -311,15 +310,13 @@ export default function App() {
 
   const handleGoogleSignIn = useCallback(async () => {
     setIsSigningIn(true);
-    setAuthNotice(null);
     try {
       const { user, accessToken } = await googleSignIn();
       setWorkspaceUser(user);
       setWorkspaceToken(accessToken);
-      setNeedsAuth(false);
-      setIsCheckingAuth(false);
+      setSpeech(`Connected Google Workspace (${user.email || 'Account'})!`);
     } catch (err) {
-      setAuthNotice(
+      setSpeech(
         err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.'
       );
     } finally {
@@ -330,16 +327,20 @@ export default function App() {
   const handleWorkspaceUnauthorized = useCallback(() => {
     clearCachedToken();
     setWorkspaceToken(null);
-    setAuthNotice('Your Google Workspace token expired. Click Re-authenticate to continue.');
+    setSpeech('Google Workspace token expired — click Connect Google whenever you need it.');
   }, []);
 
   const handleSignOut = useCallback(async () => {
     await workspaceLogout();
     setWorkspaceToken(null);
     setWorkspaceUser(null);
-    setWindows([]);
-    setNeedsAuth(true);
-    setAuthNotice(null);
+    setWorkspaceSnapshot({
+      connected: false,
+      recentEmails: [],
+      recentDriveFiles: [],
+      recentForms: [],
+    });
+    setSpeech('Signed out of Google Workspace — Marin OS keeps running normally!');
   }, []);
 
   // Listen for Google Maps Platform quota events
@@ -427,14 +428,13 @@ export default function App() {
 
   // Sync live weather when room changes (or custom location is active)
   useEffect(() => {
-    if (isCheckingAuth || needsAuth) return;
     const room = WORKSPACE_ROOMS[wallpaperTheme] ?? WORKSPACE_ROOMS.desktop_hood;
     if (customCoords) {
       fetchWeatherForCoords(customCoords.lat, customCoords.lng, room.label, customCoords.label);
     } else {
       fetchWeatherForCoords(room.lat, room.lng, room.label, room.city);
     }
-  }, [isCheckingAuth, needsAuth, wallpaperTheme, customCoords, fetchWeatherForCoords]);
+  }, [wallpaperTheme, customCoords, fetchWeatherForCoords]);
 
   useEffect(() => {
     sceneRef.current?.setWeatherData(weatherData, useFahrenheit);
@@ -921,9 +921,8 @@ export default function App() {
     }
   }, []);
 
-  // Mount Three.js scene once authenticated
+  // Mount Three.js scene immediately on startup
   useEffect(() => {
-    if (isCheckingAuth || needsAuth) return;
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
 
@@ -936,6 +935,16 @@ export default function App() {
       },
       onHoverLabel: (label) => setHoverLabel(label),
       onContextLostChange: (lost) => setContextLost(lost),
+      onWebXrChange: (mode, err) => {
+        setXrMode(mode);
+        if (err) {
+          setSpeech(err);
+        } else if (mode === 'vr') {
+          setSpeech('Welcome inside VR with me! Look around and reach out anytime~');
+        } else if (mode === 'ar') {
+          setSpeech('AR Pass-through active! Now I’m standing right in your room~');
+        }
+      },
     });
 
     scene.syncDesktopItems(itemsRef.current);
@@ -947,16 +956,19 @@ export default function App() {
     scene.setLivestreamRig(livestreamRef.current.isLive);
     sceneRef.current = scene;
 
+    void scene.getXrSupport().then(setXrSupport);
+
     return () => {
       scene.dispose();
       sceneRef.current = null;
     };
-  }, [isCheckingAuth, needsAuth, handleOpenItem, handleTouchMarin]);
+  }, [handleOpenItem, handleTouchMarin]);
 
-  // Cleanup webcam mirror, synth beat & object URLs on unmount
+  // Cleanup webcam mirror, speech synthesis, synth beat & object URLs on unmount
   useEffect(() => {
     return () => {
       mirrorTrackerRef.current?.stop();
+      stopMarinVoice();
       soundEngine.stopSynthBeat();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
     };
@@ -1594,6 +1606,9 @@ export default function App() {
         const reply = String(data.reply || '');
         if (reply) {
           setSpeech(reply);
+          if (voiceReplyRef.current && !mutedRef.current) {
+            speakMarinVoice(reply, mutedRef.current);
+          }
           setMessages((prev) => [
             ...prev,
             {
@@ -1643,7 +1658,7 @@ export default function App() {
 
   // Time + Weather Adaptive Schedule Loop
   useEffect(() => {
-    if (isCheckingAuth || needsAuth || !autoSchedule) return;
+    if (!autoSchedule) return;
     const evaluate = () => {
       const hasGamesOpen = windows.some((w) => w.type === 'games' && !w.minimized);
       if (livestreamRef.current.isLive || hasGamesOpen) return;
@@ -1659,8 +1674,6 @@ export default function App() {
     const timer = window.setInterval(evaluate, 30000);
     return () => window.clearInterval(timer);
   }, [
-    isCheckingAuth,
-    needsAuth,
     autoSchedule,
     simWeather,
     simHour,
@@ -1671,7 +1684,7 @@ export default function App() {
 
   // Autonomous physical wandering + mode behavior loop
   useEffect(() => {
-    if (isCheckingAuth || needsAuth || !autonomousMode) return;
+    if (!autonomousMode) return;
     const timer = window.setInterval(() => {
       const hasGamesOpen = windows.some((w) => w.type === 'games' && !w.minimized);
       if (!sceneRef.current || livestreamRef.current.isLive || hasGamesOpen) return;
@@ -1720,25 +1733,15 @@ export default function App() {
       });
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [isCheckingAuth, needsAuth, autonomousMode, windows]);
+  }, [autonomousMode, windows]);
 
-  if (isCheckingAuth) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#090b12] text-sm text-slate-300">
-        Initializing Marin OS & Google Workspace...
-      </div>
-    );
-  }
+  const handleEnterWebXR = useCallback((mode: 'immersive-vr' | 'immersive-ar') => {
+    void sceneRef.current?.enterWebXR(mode);
+  }, []);
 
-  if (needsAuth) {
-    return (
-      <SignedOutLanding
-        onSignIn={() => void handleGoogleSignIn()}
-        isSigningIn={isSigningIn}
-        notice={authNotice}
-      />
-    );
-  }
+  const handleExitWebXR = useCallback(() => {
+    void sceneRef.current?.exitWebXR();
+  }, []);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b0c12]">
@@ -1842,26 +1845,30 @@ export default function App() {
         <div className="pointer-events-auto flex flex-col items-end gap-2">
           <div className="flex items-center gap-2 rounded-xl border border-white/12 bg-[#0c0e15]/95 px-3 py-1.5 text-xs shadow-lg">
             <span className="max-w-[160px] truncate text-slate-300">
-              {workspaceUser?.email || workspaceUser?.displayName || 'Workspace Connected'}
+              {workspaceUser?.email || workspaceUser?.displayName || 'Guest Mode'}
             </span>
             {!workspaceToken && (
               <button
                 type="button"
+                disabled={isSigningIn}
                 onClick={() => void handleGoogleSignIn()}
-                className="rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                className="flex items-center gap-1 rounded-md bg-rose-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-400 disabled:opacity-60"
               >
-                Reconnect
+                <LogIn className="h-3 w-3" />
+                <span>{isSigningIn ? 'Connecting...' : 'Connect Google'}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title="Sign Out"
-              className="flex items-center gap-1 rounded-md px-2 py-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
+            {workspaceUser && (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                title="Sign Out"
+                className="flex items-center gap-1 rounded-md px-2 py-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            )}
           </div>
 
           {hoverLabel && (
@@ -2037,6 +2044,18 @@ export default function App() {
             setSimHour(h);
           }}
           onSyncScheduleSlot={(slot) => applyScheduleSlot(slot, true)}
+          voiceReplyEnabled={voiceReplyEnabled}
+          onToggleVoiceReply={() => {
+            setVoiceReplyEnabled((prev) => {
+              const next = !prev;
+              if (!next) stopMarinVoice();
+              return next;
+            });
+          }}
+          xrMode={xrMode}
+          xrSupport={xrSupport}
+          onEnterWebXR={handleEnterWebXR}
+          onExitWebXR={handleExitWebXR}
         />
       )}
 
@@ -2068,11 +2087,15 @@ export default function App() {
           const next = !muted;
           soundEngine.muted = next;
           if (audioElRef.current) audioElRef.current.muted = next;
+          if (next) stopMarinVoice();
           setMuted(next);
         }}
         onOpenWindow={(type) => {
           openWindow(type, WINDOW_TITLES[type]);
         }}
+        xrMode={xrMode}
+        onEnterWebXR={handleEnterWebXR}
+        onExitWebXR={handleExitWebXR}
       />
 
       {/* Explicit Confirmation Modal before Workspace Sends/Mutations */}

@@ -477,17 +477,21 @@ export const WorkspaceHubPanel: React.FC<WorkspaceHubPanelProps> = ({
         ))}
       </div>
 
-      {/* Inline Re-Auth or Error Banner */}
-      {(needsReauth || error) && (
+      {/* Inline Connect / Re-Auth or Error Banner */}
+      {(!token || needsReauth || error) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs text-amber-200">
-          <span className="min-w-0 flex-1">{error || 'Session requires re-authentication.'}</span>
-          {needsReauth && (
+          <span className="min-w-0 flex-1">
+            {!token
+              ? 'Google Workspace is optional — connect Google to read or manage Gmail, Drive, Meet & Forms.'
+              : error || 'Session requires re-authentication.'}
+          </span>
+          {(!token || needsReauth) && (
             <button
               type="button"
               onClick={onReSignIn}
               className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap"
             >
-              Re-authenticate Google
+              {token ? 'Re-authenticate Google' : 'Connect Google'}
             </button>
           )}
         </div>

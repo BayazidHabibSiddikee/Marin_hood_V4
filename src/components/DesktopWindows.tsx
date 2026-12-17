@@ -31,6 +31,12 @@ import {
   Gamepad2,
   Film,
   CalendarClock,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Glasses,
+  ScanEye,
 } from 'lucide-react';
 import type {
   ChatMessage,
@@ -53,6 +59,10 @@ import type {
 } from '../types/desktop';
 import { MARIN_MODES, MARIN_OUTFITS, WORKSPACE_ROOMS } from '../data/initialDesktop';
 import type { SimulatedWeatherPreset } from '../utils/dailySchedule';
+import {
+  isVoiceRecognitionSupported,
+  MarinVoiceRecognizer,
+} from '../utils/voiceSpeech';
 import { DesktopWindowFrame } from './DesktopWindowFrame';
 import { WorkspaceHubPanel, type WorkspaceSnapshot } from './WorkspaceHubPanel';
 import { LivestreamPanel } from './LivestreamPanel';
@@ -132,6 +142,12 @@ interface DesktopWindowsProps {
   simHour: number | null;
   onChangeSimHour: (hour: number | null) => void;
   onSyncScheduleSlot: (slot: DailyScheduleSlot) => void;
+  voiceReplyEnabled: boolean;
+  onToggleVoiceReply: () => void;
+  xrMode: 'none' | 'vr' | 'ar';
+  xrSupport: { vr: boolean; ar: boolean };
+  onEnterWebXR: (mode: 'immersive-vr' | 'immersive-ar') => void;
+  onExitWebXR: () => void;
 }
 
 export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
@@ -206,6 +222,12 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
   simHour,
   onChangeSimHour,
   onSyncScheduleSlot,
+  voiceReplyEnabled,
+  onToggleVoiceReply,
+  xrMode,
+  xrSupport,
+  onEnterWebXR,
+  onExitWebXR,
 }) => {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [newItemName, setNewItemName] = useState('');
@@ -213,7 +235,50 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
   const [tvQueryInput, setTvQueryInput] = useState(tvState.query);
   const [ytUrlInput, setYtUrlInput] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState('');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceRecognizerRef = useRef<MarinVoiceRecognizer | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voiceRecognizerRef.current?.stop();
+    };
+  }, []);
+
+  const toggleVoiceMic = () => {
+    if (voiceListening) {
+      voiceRecognizerRef.current?.stop();
+      setVoiceListening(false);
+      setVoiceInterim('');
+      return;
+    }
+
+    if (!voiceRecognizerRef.current) {
+      voiceRecognizerRef.current = new MarinVoiceRecognizer();
+    }
+
+    setVoiceError(null);
+    setVoiceInterim('');
+    voiceRecognizerRef.current.start({
+      onStart: () => setVoiceListening(true),
+      onInterim: (text) => setVoiceInterim(text),
+      onFinal: (finalText) => {
+        setVoiceInterim('');
+        setVoiceListening(false);
+        onSendChat(finalText);
+      },
+      onError: (msg) => {
+        setVoiceError(msg);
+        setVoiceListening(false);
+        setVoiceInterim('');
+      },
+      onEnd: () => {
+        setVoiceListening(false);
+      },
+    });
+  };
 
   useEffect(() => {
     setTvQueryInput(tvState.query);
@@ -979,6 +1044,53 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
                   )}
                 </div>
 
+                {/* Immersive WebXR (VR & AR Headset Mode) */}
+                <div className="rounded-xl border border-indigo-500/25 bg-[#121622] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Immersive WebXR (VR & AR)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Step directly inside Marin’s 3D room in VR or place her in your real room via AR
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          xrMode === 'vr' ? onExitWebXR() : onEnterWebXR('immersive-vr')
+                        }
+                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                          xrMode === 'vr'
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-indigo-600/25 text-indigo-200 hover:bg-indigo-600/40'
+                        }`}
+                      >
+                        <Glasses className="h-3.5 w-3.5" />
+                        <span>{xrMode === 'vr' ? 'Exit VR' : 'Enter VR'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          xrMode === 'ar' ? onExitWebXR() : onEnterWebXR('immersive-ar')
+                        }
+                        className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                          xrMode === 'ar'
+                            ? 'bg-cyan-600 text-white'
+                            : 'bg-cyan-600/25 text-cyan-200 hover:bg-cyan-600/40'
+                        }`}
+                      >
+                        <ScanEye className="h-3.5 w-3.5" />
+                        <span>{xrMode === 'ar' ? 'Exit AR' : 'Enter AR'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[10px] text-slate-400">
+                    Headset runtime status: VR {xrSupport.vr ? 'Ready' : 'Browser/Device Required'} · AR {xrSupport.ar ? 'Ready' : 'Browser/Device Required'}
+                  </p>
+                </div>
+
                 {/* 9 Workspace Rooms */}
                 <div>
                   <div className="mb-2 text-xs font-medium text-slate-300">
@@ -1092,17 +1204,36 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
             win={win}
             icon={<Brain className="h-4 w-4 text-rose-400" />}
             headerActions={
-              <button
-                type="button"
-                onClick={onToggleAutonomous}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
-                  autonomousMode
-                    ? 'border border-emerald-500/40 bg-emerald-600/25 text-emerald-300'
-                    : 'bg-white/8 text-slate-300 hover:bg-white/15'
-                }`}
-              >
-                {autonomousMode ? 'Free Will: On' : 'Free Will: Off'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleVoiceReply}
+                  title={voiceReplyEnabled ? 'Marin Voice Replies: On' : 'Marin Voice Replies: Off'}
+                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                    voiceReplyEnabled
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'bg-white/8 text-slate-400 hover:bg-white/15'
+                  }`}
+                >
+                  {voiceReplyEnabled ? (
+                    <Volume2 className="h-3 w-3" />
+                  ) : (
+                    <VolumeX className="h-3 w-3" />
+                  )}
+                  <span>{voiceReplyEnabled ? 'Speak: On' : 'Speak: Off'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleAutonomous}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                    autonomousMode
+                      ? 'border border-emerald-500/40 bg-emerald-600/25 text-emerald-300'
+                      : 'bg-white/8 text-slate-300 hover:bg-white/15'
+                  }`}
+                >
+                  {autonomousMode ? 'Free Will: On' : 'Free Will: Off'}
+                </button>
+              </div>
             }
             onFocus={onFocusWindow}
             onMove={onMoveWindow}
@@ -1114,6 +1245,18 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
             {brainError && (
               <div className="border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-[11px] text-amber-200">
                 {brainError}
+              </div>
+            )}
+
+            {voiceError && (
+              <div className="border-b border-amber-500/30 bg-amber-500/15 px-4 py-1.5 text-[11px] text-amber-200">
+                {voiceError}
+              </div>
+            )}
+
+            {voiceListening && (
+              <div className="border-b border-emerald-500/30 bg-emerald-500/15 px-4 py-1.5 text-[11px] text-emerald-200">
+                {voiceInterim ? `Listening: “${voiceInterim}”` : 'Listening... speak directly to Marin now!'}
               </div>
             )}
 
@@ -1200,11 +1343,35 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
               }}
               className="flex items-center gap-2 border-t border-white/8 bg-[#0c0e15] p-3"
             >
+              <button
+                type="button"
+                onClick={toggleVoiceMic}
+                disabled={brainLoading || !isVoiceRecognitionSupported()}
+                title={
+                  !isVoiceRecognitionSupported()
+                    ? 'Speech recognition unsupported in this browser'
+                    : voiceListening
+                    ? 'Stop voice input'
+                    : 'Speak directly to Marin (Web Speech API)'
+                }
+                className={`rounded-lg p-2 transition-colors ${
+                  voiceListening
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-white/12 bg-[#131724] text-slate-200 hover:bg-white/10 disabled:opacity-40'
+                }`}
+                aria-label={voiceListening ? 'Stop listening' : 'Speak to Marin'}
+              >
+                {voiceListening ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+              </button>
               <input
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Ask Marin to switch modes, go live, draft emails, browse TV..."
+                placeholder={
+                  voiceListening
+                    ? 'Listening to your voice...'
+                    : 'Speak with mic or type to Marin...'
+                }
                 className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#131724] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-rose-500 focus:outline-none"
               />
               <button

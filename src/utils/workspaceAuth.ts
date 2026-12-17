@@ -52,7 +52,7 @@ for (const scope of WORKSPACE_SCOPES) {
   provider.addScope(scope);
 }
 provider.setCustomParameters({
-  prompt: 'consent select_account',
+  prompt: 'select_account',
 });
 
 let isSigningIn = false;

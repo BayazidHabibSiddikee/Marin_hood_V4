@@ -24,6 +24,7 @@ export interface SceneCallbacks {
   onWalkToFloor?: (x: number, z: number) => void;
   onHoverLabel: (label: string | null) => void;
   onContextLostChange?: (lost: boolean) => void;
+  onWebXrChange?: (mode: 'none' | 'vr' | 'ar', error?: string) => void;
 }
 
 const CAMERA_PRESETS: Record<
@@ -88,6 +89,11 @@ export class MarinDesktopScene {
   private endFov = 44;
   private endCamPos = new THREE.Vector3(...CAMERA_PRESETS.desktop.pos);
 
+  private xrRig: THREE.Group;
+  private xrMode: 'none' | 'vr' | 'ar' = 'none';
+  private activeXrSession: XRSession | null = null;
+  private activeThemeId: WallpaperThemeId = 'desktop_hood';
+
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
@@ -98,8 +104,10 @@ export class MarinDesktopScene {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
+      alpha: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.xr.enabled = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -113,8 +121,12 @@ export class MarinDesktopScene {
 
     this.scene = new THREE.Scene();
     const initTheme = WORKSPACE_ROOMS.desktop_hood;
+    this.renderer.setClearColor(initTheme.skyBottom, 1);
     this.scene.background = new THREE.Color(initTheme.skyBottom);
     this.scene.fog = new THREE.FogExp2(initTheme.fogColor, 0.022);
+
+    this.xrRig = new THREE.Group();
+    this.scene.add(this.xrRig);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -163,6 +175,22 @@ export class MarinDesktopScene {
 
     this.raycaster = new THREE.Raycaster();
     this.raycaster.layers.set(1);
+
+    // WebXR Controller Select Interactions (VR trigger / AR screen tap)
+    for (let idx = 0; idx < 2; idx++) {
+      const controller = this.renderer.xr.getController(idx);
+      controller.addEventListener('selectstart', () => {
+        if (this.xrMode === 'none') return;
+        this.marin.triggerTouchReaction('head');
+        this.env.spawnBurst(
+          this.marin.root.position.x,
+          1.45,
+          this.marin.root.position.z
+        );
+        this.callbacks.onTouchMarin('head');
+      });
+      this.xrRig.add(controller);
+    }
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -354,12 +382,145 @@ export class MarinDesktopScene {
   }
 
   public setWallpaperTheme(themeId: WallpaperThemeId) {
+    this.activeThemeId = themeId;
     const t = WORKSPACE_ROOMS[themeId] ?? WORKSPACE_ROOMS.desktop_hood;
-    this.scene.background = new THREE.Color(t.skyBottom);
-    this.scene.fog = new THREE.FogExp2(t.fogColor, 0.022);
+    this.renderer.setClearColor(t.skyBottom, this.xrMode === 'ar' ? 0 : 1);
+    if (this.xrMode !== 'ar') {
+      this.scene.background = new THREE.Color(t.skyBottom);
+      this.scene.fog = new THREE.FogExp2(t.fogColor, 0.022);
+    }
     this.keyLight.color.set(t.keyLight);
     this.rimLight.color.set(t.rimLight);
     this.env.setTheme(WORKSPACE_ROOMS[themeId] ? themeId : 'desktop_hood');
+  }
+
+  public async getXrSupport(): Promise<{ vr: boolean; ar: boolean }> {
+    if (typeof navigator === 'undefined' || !('xr' in navigator) || !navigator.xr) {
+      return { vr: false, ar: false };
+    }
+    try {
+      const [vr, ar] = await Promise.all([
+        navigator.xr.isSessionSupported('immersive-vr').catch(() => false),
+        navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
+      ]);
+      return { vr, ar };
+    } catch {
+      return { vr: false, ar: false };
+    }
+  }
+
+  public async enterWebXR(sessionMode: 'immersive-vr' | 'immersive-ar'): Promise<void> {
+    if (typeof navigator === 'undefined' || !('xr' in navigator) || !navigator.xr) {
+      const msg = 'WebXR is not available in this browser. Open on a VR/AR headset or WebXR browser.';
+      this.callbacks.onWebXrChange?.('none', msg);
+      return;
+    }
+
+    if (this.activeXrSession) {
+      await this.exitWebXR();
+    }
+
+    try {
+      const supported = await navigator.xr.isSessionSupported(sessionMode);
+      if (!supported) {
+        const label = sessionMode === 'immersive-ar' ? 'AR pass-through' : 'VR headset';
+        const msg = `${label} mode is not supported on this device/browser.`;
+        this.callbacks.onWebXrChange?.('none', msg);
+        return;
+      }
+
+      const session = await navigator.xr.requestSession(sessionMode, {
+        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      });
+
+      this.activeXrSession = session;
+      this.xrMode = sessionMode === 'immersive-ar' ? 'ar' : 'vr';
+      this.controls.enabled = false;
+      this.isCameraTransitioning = false;
+
+      // Place XR rig right in front of Marin at eye-level scale
+      this.xrRig.position.set(
+        this.marin.root.position.x,
+        0,
+        this.marin.root.position.z + 1.65
+      );
+      this.xrRig.add(this.camera);
+      this.camera.position.set(0, 1.45, 0);
+
+      if (this.xrMode === 'ar') {
+        this.scene.background = null;
+        this.scene.fog = null;
+        this.renderer.setClearAlpha(0);
+        this.env.setArPassthrough(true);
+      }
+
+      try {
+        this.renderer.xr.setReferenceSpaceType('local-floor');
+      } catch {
+        this.renderer.xr.setReferenceSpaceType('local');
+      }
+
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+
+      await this.renderer.xr.setSession(session);
+      this.renderer.setAnimationLoop(() => {
+        if (this.disposed) return;
+        const delta = Math.min(this.clock.getDelta(), 0.08);
+        const elapsed = this.clock.getElapsedTime();
+        this.marin.update(delta, elapsed);
+        this.env.update(delta, elapsed, this.tvState);
+        this.renderer.render(this.scene, this.camera);
+      });
+
+      session.addEventListener('end', () => {
+        this.restoreFromWebXR();
+      });
+
+      this.callbacks.onWebXrChange?.(this.xrMode);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start WebXR session.';
+      this.restoreFromWebXR();
+      this.callbacks.onWebXrChange?.('none', msg);
+    }
+  }
+
+  public async exitWebXR(): Promise<void> {
+    if (this.activeXrSession) {
+      try {
+        await this.activeXrSession.end();
+      } catch {
+        this.restoreFromWebXR();
+      }
+    }
+  }
+
+  private restoreFromWebXR() {
+    this.activeXrSession = null;
+    this.xrMode = 'none';
+    this.renderer.setAnimationLoop(null);
+
+    if (this.camera.parent === this.xrRig) {
+      this.xrRig.remove(this.camera);
+      this.scene.add(this.camera);
+    }
+
+    const t = WORKSPACE_ROOMS[this.activeThemeId] ?? WORKSPACE_ROOMS.desktop_hood;
+    this.renderer.setClearColor(t.skyBottom, 1);
+    this.renderer.setClearAlpha(1);
+    this.scene.background = new THREE.Color(t.skyBottom);
+    this.scene.fog = new THREE.FogExp2(t.fogColor, 0.022);
+    this.env.setArPassthrough(false);
+
+    this.camera.position.set(...CAMERA_PRESETS.desktop.pos);
+    this.controls.target.set(...CAMERA_PRESETS.desktop.target);
+    this.controls.enabled = true;
+    this.controls.update();
+
+    this.callbacks.onWebXrChange?.('none');
+    if (!this.disposed) {
+      this.startLoop();
+    }
   }
 
   public setCameraPreset(presetId: CameraPresetId) {
@@ -440,8 +601,9 @@ export class MarinDesktopScene {
   }
 
   private startLoop() {
+    if (this.xrMode !== 'none') return;
     const tick = () => {
-      if (this.disposed) return;
+      if (this.disposed || this.xrMode !== 'none') return;
       const rawDelta = this.clock.getDelta();
       const delta = Math.min(rawDelta, 0.08);
       const elapsed = this.clock.getElapsedTime();
@@ -501,6 +663,10 @@ export class MarinDesktopScene {
 
   public dispose() {
     this.disposed = true;
+    if (this.activeXrSession) {
+      void this.activeXrSession.end().catch(() => {});
+    }
+    this.renderer.setAnimationLoop(null);
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.cleanupListeners();

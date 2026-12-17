@@ -19,6 +19,8 @@ import {
   Gamepad2,
   Film,
   CalendarClock,
+  Glasses,
+  ScanEye,
 } from 'lucide-react';
 import type {
   CameraPresetId,
@@ -50,6 +52,9 @@ interface BottomDockProps {
   muted: boolean;
   onToggleMute: () => void;
   onOpenWindow: (type: WindowType) => void;
+  xrMode: 'none' | 'vr' | 'ar';
+  onEnterWebXR: (mode: 'immersive-vr' | 'immersive-ar') => void;
+  onExitWebXR: () => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -71,6 +76,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   muted,
   onToggleMute,
   onOpenWindow,
+  xrMode,
+  onEnterWebXR,
+  onExitWebXR,
 }) => {
   const tempBadge =
     weatherData && !weatherData.loading && !weatherData.error
@@ -287,6 +295,30 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               <VideoOff className="h-3.5 w-3.5" />
             )}
             <span>Mirror</span>
+          </button>
+          <button
+            onClick={() => (xrMode === 'vr' ? onExitWebXR() : onEnterWebXR('immersive-vr'))}
+            title="View Marin in WebXR VR Headset Mode"
+            className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap ${
+              xrMode === 'vr'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <Glasses className="h-3.5 w-3.5" />
+            <span>{xrMode === 'vr' ? 'Exit VR' : 'VR'}</span>
+          </button>
+          <button
+            onClick={() => (xrMode === 'ar' ? onExitWebXR() : onEnterWebXR('immersive-ar'))}
+            title="View Marin in WebXR AR Pass-Through Mode"
+            className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap ${
+              xrMode === 'ar'
+                ? 'bg-cyan-600 text-white'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <ScanEye className="h-3.5 w-3.5" />
+            <span>{xrMode === 'ar' ? 'Exit AR' : 'AR'}</span>
           </button>
           <button
             onClick={onToggleMute}

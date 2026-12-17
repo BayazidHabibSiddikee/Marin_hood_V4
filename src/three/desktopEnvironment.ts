@@ -43,6 +43,7 @@ export class DesktopEnvironment {
 
   private deskSurfaceMat: THREE.MeshStandardMaterial;
   private rugMat: THREE.MeshStandardMaterial;
+  private skyMesh: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
   private tvScreenMat: THREE.MeshStandardMaterial;
   private lampBulbMat: THREE.MeshStandardMaterial;
@@ -117,7 +118,8 @@ export class DesktopEnvironment {
         }
       `,
     });
-    this.group.add(new THREE.Mesh(skyGeo, this.skyMat));
+    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
+    this.group.add(this.skyMesh);
 
     // 2. Floating PC Desktop Stage (Top surface at y = 0, clickable for Go-Anywhere walking)
     const deskTex = createDesktopSurfaceTexture(
@@ -930,6 +932,10 @@ export class DesktopEnvironment {
 
   public setLivestreamRig(isLive: boolean) {
     this.streamRingLight.visible = isLive;
+  }
+
+  public setArPassthrough(enabled: boolean) {
+    this.skyMesh.visible = !enabled;
   }
 
   public setGameOverlay(overlay: PhysicalGameOverlay | null) {
