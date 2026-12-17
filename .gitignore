@@ -1,0 +1,98 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# ── Virtual Environment ──────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── User Uploads & Generated Files (NOT tracked) ─────────────────────────────
+static/uploads/
+static/generated/
+storage/*.db
+storage/vault.enc
+storage/priv_state.json
+storage/breach_log.json
+*.db
+
+# ── Logs ─────────────────────────────────────────────────────────────────────
+logs/
+*.log
+server.log
+server_output.log
+uvicorn.log
+
+# ── IDE / Editor ─────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# ── OS Files ─────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Environment / Secrets ────────────────────────────────────────────────────
+.env
+.env.*
+*.env
+
+# ── FAISS Index Cache (large, rebuildable) ───────────────────────────────────
+*.faiss
+*.pkl
+*.index
+
+# ── Temp / Misc ──────────────────────────────────────────────────────────────
+*.tmp
+*.bak
+*.bak2
+.claude/
+
+# ── VRM Model (large binary, keep locally) ───────────────────────────────────
+static/models/*.vrm
+
+# ── Personal Documents (too large for git, keep locally) ─────────────────────
+doc/
+busi_doc/
+*.pdf
+*.tar.xz
+storage/latest_news.json
+storage/api_keys.txt
+?.py
+
+# CodeLens Graph local index
+.codelens/
+*.db-shm
+*.db-wal
+storage/*.json
+
+# ── ML Models & Datasets (Local/Large) ───────────────────────────────────────
+marin_animation_model/
+marin_animation_weights.pt
+animation_model_output/
+*.jsonl
+marin_gesture_chunks.json
+marin_tool_caller_gguf/
+
+# ── Large Archives & Patches ─────────────────────────────────────────────────
+*.zip
+*.patch
+
+# ── Local Configs & Secrets ──────────────────────────────────────────────────
+settings.json
+config.py
+storage/.session_key
+storage/guest_vault/.secret/root_key.pem
+storage/guest_vault/admin_config.yaml

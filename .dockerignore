@@ -1,0 +1,36 @@
+# Environment & Config
+.env
+settings.json
+
+# Runtime Data (SQLite & FAISS)
+storage/*.db
+storage/*.json
+storage/faiss_db/
+storage/vault.enc
+storage/ollama/
+
+# Logs
+logs/*.log
+.autopush_logs/
+nohup.out
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Git
+.git/
+
+# User content & uploads
+unique/
+static/uploads/
+static/generated/
+static/downloads/
+
+# Dev/test artifacts
+sandbox_test.txt
+WHATSAPP_INTEGRATION*.md
+book.md
+book.html
+book.pdf
+archive/

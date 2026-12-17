@@ -1,0 +1,7 @@
+{
+  "name": "Marin Kitagawa AI Collaboration Hub",
+  "description": "An interactive AI collaboration platform and cosplay project hub inspired by Marin Kitagawa, featuring AI assistant chat, cosplay planners, prompt generators, and creative tools.",
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
