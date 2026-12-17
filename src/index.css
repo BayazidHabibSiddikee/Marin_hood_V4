@@ -16,6 +16,10 @@
   code, pre, textarea.font-mono, .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
   }
+
+  input, textarea, .select-text {
+    user-select: text;
+  }
 }
 
 .desktop-scroll::-webkit-scrollbar {

@@ -9,6 +9,8 @@ import type {
   MarinOutfitId,
   MirrorPose,
   MusicState,
+  PhysicalGameOverlay,
+  RoomWeatherData,
   TvState,
   WallpaperThemeId,
 } from '../types/desktop';
@@ -19,24 +21,26 @@ import { DesktopEnvironment } from './desktopEnvironment';
 export interface SceneCallbacks {
   onTouchMarin: (zone: 'head' | 'body' | 'hand') => void;
   onClickDesktopItem: (itemId: string) => void;
+  onWalkToFloor?: (x: number, z: number) => void;
   onHoverLabel: (label: string | null) => void;
   onContextLostChange?: (lost: boolean) => void;
 }
 
 const CAMERA_PRESETS: Record<
   CameraPresetId,
-  { pos: [number, number, number]; target: [number, number, number] }
+  { pos: [number, number, number]; target: [number, number, number]; fov: number }
 > = {
-  desktop: { pos: [0, 5.2, 8.8], target: [0, 0.75, -0.2] },
-  marin: { pos: [0.5, 1.85, 3.1], target: [0, 1.05, 0.35] },
-  tv_lounge: { pos: [2.4, 2.25, 3.3], target: [3.2, 0.95, -0.6] },
-  wallpaper: { pos: [-1.4, 3.4, 7.2], target: [0.4, 0.8, -0.2] },
+  desktop: { pos: [0, 5.2, 8.8], target: [0, 0.75, -0.2], fov: 44 },
+  marin: { pos: [0.55, 1.78, 2.95], target: [0, 1.05, 0.35], fov: 38 },
+  tv_lounge: { pos: [2.15, 2.05, 3.1], target: [3.2, 1.05, -0.65], fov: 40 },
+  wallpaper: { pos: [-1.8, 3.55, 7.6], target: [0.4, 0.85, -0.2], fov: 48 },
 };
 
 const _pointer = new THREE.Vector2();
-const _targetCamPos = new THREE.Vector3();
-const _targetLookPos = new THREE.Vector3();
 const _lookAtItemVec = new THREE.Vector3();
+const _unitForward = new THREE.Vector3(0, 0, 1);
+const _camQuatCurr = new THREE.Quaternion();
+const _camOffsetCurr = new THREE.Vector3();
 
 function detectSoftwareWebGL(): boolean {
   const gl = document.createElement('canvas').getContext('webgl2');
@@ -71,8 +75,18 @@ export class MarinDesktopScene {
   private pointerDownPos = { x: 0, y: 0 };
 
   private isCameraTransitioning = false;
-  private desiredCamPos = new THREE.Vector3(...CAMERA_PRESETS.desktop.pos);
-  private desiredLookAt = new THREE.Vector3(...CAMERA_PRESETS.desktop.target);
+  private transitionProgress = 0;
+  private transitionDuration = 1.05;
+  private transitionArcLift = 0.45;
+  private startLookAt = new THREE.Vector3(...CAMERA_PRESETS.desktop.target);
+  private endLookAt = new THREE.Vector3(...CAMERA_PRESETS.desktop.target);
+  private startCamQuat = new THREE.Quaternion();
+  private endCamQuat = new THREE.Quaternion();
+  private startCamRadius = 10;
+  private endCamRadius = 10;
+  private startFov = 44;
+  private endFov = 44;
+  private endCamPos = new THREE.Vector3(...CAMERA_PRESETS.desktop.pos);
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
@@ -106,7 +120,7 @@ export class MarinDesktopScene {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(CAMERA_PRESETS.desktop.fov, width / height, 0.1, 120);
     this.camera.position.set(...CAMERA_PRESETS.desktop.pos);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -192,6 +206,12 @@ export class MarinDesktopScene {
         const itemId = hitObj.userData.desktopItemId as string;
         this.env.highlightItem(itemId);
         this.callbacks.onClickDesktopItem(itemId);
+      } else if (hitObj.userData.desktopFloor) {
+        const pt = hits[0].point;
+        const clampedX = THREE.MathUtils.clamp(pt.x, -5.2, 5.2);
+        const clampedZ = THREE.MathUtils.clamp(pt.z, -3.2, 3.4);
+        this.walkMarinToPoint(clampedX, clampedZ);
+        this.callbacks.onWalkToFloor?.(clampedX, clampedZ);
       }
     };
 
@@ -212,23 +232,42 @@ export class MarinDesktopScene {
       const hits = this.raycaster.intersectObjects(this.scene.children, true);
       if (hits.length > 0) {
         const obj = hits[0].object;
-        canvas.style.cursor = 'pointer';
         if (obj.userData.marinZone === 'head') {
+          canvas.style.cursor = 'pointer';
           this.callbacks.onHoverLabel('Pat Marin’s head');
         } else if (obj.userData.marinZone === 'hand') {
+          canvas.style.cursor = 'pointer';
           this.callbacks.onHoverLabel('High-five Marin');
         } else if (obj.userData.marinZone === 'body') {
+          canvas.style.cursor = 'pointer';
           this.callbacks.onHoverLabel('Poke Marin');
         } else if (obj.userData.desktopItemId) {
+          canvas.style.cursor = 'pointer';
           const itemId = String(obj.userData.desktopItemId);
           this.callbacks.onHoverLabel(
             itemId === 'tv-lounge'
               ? 'Open TV Web & YouTube Browser'
               : itemId === 'desk-clock'
               ? 'Check Table Clock (Date & Time)'
+              : itemId === 'desk-weather'
+              ? 'Check Room Weather Forecast'
+              : itemId === 'app-workspace'
+              ? 'Open Google Workspace (Drive · Gmail · Meet · Forms)'
+              : itemId === 'app-livestream'
+              ? 'Open Marin Live Stream Studio'
+              : itemId === 'app-games'
+              ? 'Open Gaming Room (7 Physical & Gesture Games)'
+              : itemId === 'app-youtube'
+              ? 'Open Daily YouTube Creator Studio'
+              : itemId === 'app-schedule'
+              ? 'Open Time & Weather Daily Schedule'
               : `Open ${itemId.replace(/^(file|folder|app)-/, '')}`
           );
+        } else if (obj.userData.desktopFloor) {
+          canvas.style.cursor = 'crosshair';
+          this.callbacks.onHoverLabel('Click desktop to walk Marin here');
         } else {
+          canvas.style.cursor = 'grab';
           this.callbacks.onHoverLabel(null);
         }
       } else {
@@ -295,6 +334,25 @@ export class MarinDesktopScene {
     this.marin.setMusicState(music.isPlaying, music.beatEnergy);
   }
 
+  public setWeatherData(weather: RoomWeatherData | null, useFahrenheit: boolean) {
+    this.env.setWeatherData(weather, useFahrenheit);
+  }
+
+  public setLivestreamRig(isLive: boolean) {
+    this.env.setLivestreamRig(isLive);
+  }
+
+  public setGameOverlay(overlay: PhysicalGameOverlay | null) {
+    this.env.setGameOverlay(overlay);
+  }
+
+  public walkMarinToPoint(x: number, z: number, speed = 2.55, silent = false) {
+    if (!silent) {
+      this.env.spawnBurst(x, 0.15, z);
+    }
+    this.marin.walkTo(x, z, undefined, undefined, speed);
+  }
+
   public setWallpaperTheme(themeId: WallpaperThemeId) {
     const t = WORKSPACE_ROOMS[themeId] ?? WORKSPACE_ROOMS.desktop_hood;
     this.scene.background = new THREE.Color(t.skyBottom);
@@ -306,8 +364,27 @@ export class MarinDesktopScene {
 
   public setCameraPreset(presetId: CameraPresetId) {
     const preset = CAMERA_PRESETS[presetId];
-    this.desiredCamPos.set(...preset.pos);
-    this.desiredLookAt.set(...preset.target);
+    this.startLookAt.copy(this.controls.target);
+    this.endLookAt.set(...preset.target);
+    this.endCamPos.set(...preset.pos);
+
+    const startOffset = _camOffsetCurr.copy(this.camera.position).sub(this.startLookAt);
+    this.startCamRadius = Math.max(0.5, startOffset.length());
+    startOffset.normalize();
+    this.startCamQuat.setFromUnitVectors(_unitForward, startOffset);
+
+    const endOffset = _lookAtItemVec.copy(this.endCamPos).sub(this.endLookAt);
+    this.endCamRadius = Math.max(0.5, endOffset.length());
+    endOffset.normalize();
+    this.endCamQuat.setFromUnitVectors(_unitForward, endOffset);
+
+    const travelDist = this.camera.position.distanceTo(this.endCamPos);
+    this.transitionDuration = THREE.MathUtils.clamp(0.75 + travelDist * 0.075, 0.85, 1.45);
+    this.transitionArcLift = THREE.MathUtils.clamp(travelDist * 0.065, 0.15, 0.72);
+    this.transitionProgress = 0;
+
+    this.startFov = this.camera.fov;
+    this.endFov = preset.fov;
     this.isCameraTransitioning = true;
   }
 
@@ -370,18 +447,35 @@ export class MarinDesktopScene {
       const elapsed = this.clock.getElapsedTime();
 
       if (this.isCameraTransitioning) {
-        const k = 6.5;
-        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCamPos.x, k, delta);
-        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCamPos.y, k, delta);
-        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCamPos.z, k, delta);
+        this.transitionProgress = Math.min(
+          1,
+          this.transitionProgress + delta / this.transitionDuration
+        );
+        const t = this.transitionProgress;
+        // Quintic ease-in-out for silky cinematic slow-in & slow-out
+        const ease =
+          t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
 
-        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.desiredLookAt.x, k, delta);
-        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.desiredLookAt.y, k, delta);
-        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.desiredLookAt.z, k, delta);
+        this.controls.target.lerpVectors(this.startLookAt, this.endLookAt, ease);
 
-        _targetCamPos.copy(this.camera.position).sub(this.desiredCamPos);
-        _targetLookPos.copy(this.controls.target).sub(this.desiredLookAt);
-        if (_targetCamPos.lengthSq() < 0.0005 && _targetLookPos.lengthSq() < 0.0005) {
+        _camQuatCurr.slerpQuaternions(this.startCamQuat, this.endCamQuat, ease);
+        const radius = THREE.MathUtils.lerp(this.startCamRadius, this.endCamRadius, ease);
+        _camOffsetCurr.copy(_unitForward).applyQuaternion(_camQuatCurr).multiplyScalar(radius);
+        _camOffsetCurr.y += Math.sin(ease * Math.PI) * this.transitionArcLift;
+
+        this.camera.position.copy(this.controls.target).add(_camOffsetCurr);
+
+        const nextFov = THREE.MathUtils.lerp(this.startFov, this.endFov, ease);
+        if (Math.abs(this.camera.fov - nextFov) > 0.01) {
+          this.camera.fov = nextFov;
+          this.camera.updateProjectionMatrix();
+        }
+
+        if (this.transitionProgress >= 1) {
+          this.camera.position.copy(this.endCamPos);
+          this.controls.target.copy(this.endLookAt);
+          this.camera.fov = this.endFov;
+          this.camera.updateProjectionMatrix();
           this.isCameraTransitioning = false;
         }
       }

@@ -202,8 +202,9 @@ export function drawMarinFaceCanvas(
   ctx.fillStyle = rightCheek;
   ctx.fillRect(0, 0, w, h);
 
-  if (mood === 'blush' || mood === 'excited') {
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
+  if (mood === 'blush' || mood === 'excited' || mood === 'romantic' || mood === 'teasing') {
+    ctx.strokeStyle =
+      mood === 'romantic' ? 'rgba(225, 29, 72, 0.88)' : 'rgba(244, 63, 94, 0.75)';
     ctx.lineWidth = 3;
     for (let i = -1; i <= 1; i++) {
       ctx.beginPath();
@@ -218,13 +219,17 @@ export function drawMarinFaceCanvas(
     }
   }
 
-  const drawEye = (cx: number, cy: number, isClosedHappy: boolean) => {
-    if (blinking || isClosedHappy) {
+  const drawEye = (cx: number, cy: number, isClosedHappy: boolean, isWink = false) => {
+    if (blinking || isClosedHappy || isWink) {
       ctx.strokeStyle = '#312529';
       ctx.lineWidth = 6;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      if (mood === 'blush' || mood === 'happy') {
+      if (isWink) {
+        ctx.moveTo(cx - 20, cy + 2);
+        ctx.lineTo(cx + 16, cy - 6);
+        ctx.lineTo(cx - 16, cy + 12);
+      } else if (mood === 'blush' || mood === 'happy') {
         ctx.arc(cx, cy + 6, 22, Math.PI * 1.15, Math.PI * 1.85);
       } else {
         ctx.moveTo(cx - 22, cy + 4);
@@ -240,7 +245,7 @@ export function drawMarinFaceCanvas(
     ctx.fill();
 
     const irisGrad = ctx.createLinearGradient(cx, cy - 22, cx, cy + 22);
-    irisGrad.addColorStop(0, '#c02669');
+    irisGrad.addColorStop(0, mood === 'romantic' ? '#e11d48' : '#c02669');
     irisGrad.addColorStop(0.55, '#fb7185');
     irisGrad.addColorStop(1, '#fbbf24');
     ctx.fillStyle = irisGrad;
@@ -261,6 +266,13 @@ export function drawMarinFaceCanvas(
     ctx.arc(cx + 6, cy + 9, 3, 0, Math.PI * 2);
     ctx.fill();
 
+    if (mood === 'romantic') {
+      ctx.fillStyle = '#ffe4e6';
+      ctx.beginPath();
+      ctx.arc(cx - 3, cy + 10, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.strokeStyle = '#2b1d22';
     ctx.lineWidth = 6.5;
     ctx.lineCap = 'round';
@@ -269,8 +281,8 @@ export function drawMarinFaceCanvas(
     ctx.stroke();
   };
 
-  drawEye(w * 0.34, h * 0.48, mood === 'blush');
-  drawEye(w * 0.66, h * 0.48, mood === 'blush');
+  drawEye(w * 0.34, h * 0.48, mood === 'blush', false);
+  drawEye(w * 0.66, h * 0.48, mood === 'blush', mood === 'teasing');
 
   ctx.strokeStyle = '#a17c42';
   ctx.lineWidth = 4;
@@ -298,6 +310,19 @@ export function drawMarinFaceCanvas(
     ctx.fillStyle = '#e11d48';
     ctx.beginPath();
     ctx.arc(w * 0.5, h * 0.71, 14, 0, Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  } else if (mood === 'teasing') {
+    ctx.beginPath();
+    ctx.arc(w * 0.46, h * 0.71, 8, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(w * 0.54, h * 0.71, 8, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+  } else if (mood === 'romantic') {
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.7, 15, 0.1 * Math.PI, 0.9 * Math.PI);
     ctx.fill();
     ctx.stroke();
   } else if (mood === 'surprised') {
@@ -442,11 +467,79 @@ export class TvScreenRenderer {
       return;
     }
 
-    if (tv.mode === 'arcade') {
+    if (tv.mode === 'livestream') {
+      this.lastStaticKey = '';
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#1c0b16');
+      grad.addColorStop(1, '#0d111c');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, 0, w, 46);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 18px "Outfit", sans-serif';
+      ctx.fillText('● ON AIR · MARIN LIVE STREAM', 20, 29);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 22px "Outfit", sans-serif';
+      const titleLines = wrapTextLines(ctx, tv.title || 'Live Broadcast', w - 48, 2);
+      titleLines.forEach((l, i) => ctx.fillText(l, 24, 90 + i * 28));
+
+      ctx.fillStyle = '#fda4af';
+      ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
+      const subLines = wrapTextLines(ctx, tv.summary || 'Streaming live from Desktop Hood', w - 48, 2);
+      subLines.forEach((l, i) => ctx.fillText(l, 24, 155 + i * 22));
+
+      for (let i = 0; i < 20; i++) {
+        const barH = 16 + Math.abs(Math.sin(elapsed * 4.5 + i * 0.7)) * 52;
+        ctx.fillStyle = i % 2 === 0 ? '#f43f5e' : '#38bdf8';
+        ctx.fillRect(28 + i * 23, h - 24 - barH, 13, barH);
+      }
+
+      this.texture.needsUpdate = true;
+      return;
+    }
+
+    if (tv.mode === 'youtube_vlog') {
+      this.lastStaticKey = '';
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#1e0b18');
+      grad.addColorStop(1, '#101424');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(0, 0, w, 46);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 18px "Outfit", sans-serif';
+      ctx.fillText('▶ MARIN DAILY YOUTUBE CHANNEL', 20, 29);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 22px "Outfit", sans-serif';
+      const titleLines = wrapTextLines(ctx, tv.title || 'Daily Vlog Ready', w - 48, 2);
+      titleLines.forEach((l, i) => ctx.fillText(l, 24, 92 + i * 28));
+
+      ctx.fillStyle = '#fda4af';
+      ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
+      const sumLines = wrapTextLines(ctx, tv.summary || 'New daily vlog uploaded!', w - 48, 2);
+      sumLines.forEach((l, i) => ctx.fillText(l, 24, 158 + i * 22));
+
+      for (let i = 0; i < 18; i++) {
+        const barH = 14 + Math.abs(Math.sin(elapsed * 4 + i * 0.6)) * 46;
+        ctx.fillStyle = i % 2 === 0 ? '#ef4444' : '#f472b6';
+        ctx.fillRect(28 + i * 25, h - 24 - barH, 15, barH);
+      }
+
+      this.texture.needsUpdate = true;
+      return;
+    }
+
+    if (tv.mode === 'arcade' || tv.mode === 'game') {
       this.lastStaticKey = '';
       ctx.fillStyle = '#090d16';
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
       ctx.lineWidth = 2;
       for (let y = 170; y <= h; y += 22) {
         ctx.beginPath();
@@ -460,9 +553,9 @@ export class TvScreenRenderer {
       ctx.beginPath();
       ctx.arc(bx, by, 24, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#e879f9';
-      ctx.font = '600 20px "JetBrains Mono", monospace';
-      ctx.fillText('RETRO ARCADE DECK', 24, 38);
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = '700 20px "JetBrains Mono", monospace';
+      ctx.fillText(tv.mode === 'game' ? (tv.title || 'MARIN GAMING ROOM').toUpperCase().slice(0, 32) : 'RETRO ARCADE DECK', 24, 38);
       this.texture.needsUpdate = true;
       return;
     }
@@ -600,6 +693,203 @@ export class DeskClockRenderer {
     ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(dateStr, w / 2, h * 0.77);
     ctx.textAlign = 'left';
+
+    this.texture.needsUpdate = true;
+  }
+
+  public dispose() {
+    this.texture.dispose();
+  }
+}
+
+function drawWeatherGlyph(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  conditionType: string,
+  isDaytime: boolean
+) {
+  const t = conditionType.toUpperCase();
+  const isStorm = t.includes('THUNDER') || t.includes('STORM');
+  const isRain = t.includes('RAIN') || t.includes('SHOWER') || t.includes('DRIZZLE');
+  const isSnow = t.includes('SNOW') || t.includes('ICE') || t.includes('SLEET');
+  const isCloud = t.includes('CLOUD') || t.includes('OVERCAST') || t.includes('FOG') || t.includes('MIST');
+  const isClear = !isStorm && !isRain && !isSnow && !isCloud;
+
+  ctx.save();
+  if (isClear || t.includes('PARTLY')) {
+    ctx.fillStyle = isDaytime ? '#fbbf24' : '#cbd5e1';
+    ctx.beginPath();
+    ctx.arc(isClear ? cx : cx - 10, isClear ? cy : cy - 8, isClear ? 22 : 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (!isClear) {
+    ctx.fillStyle = isStorm ? '#94a3b8' : '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(cx - 10, cy + 2, 13, 0, Math.PI * 2);
+    ctx.arc(cx + 6, cy - 2, 16, 0, Math.PI * 2);
+    ctx.arc(cx + 18, cy + 4, 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (isRain || isStorm) {
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + i * 11, cy + 16);
+      ctx.lineTo(cx + i * 11 - 4, cy + 26);
+      ctx.stroke();
+    }
+  }
+
+  if (isStorm) {
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(cx + 2, cy + 8);
+    ctx.lineTo(cx - 6, cy + 20);
+    ctx.lineTo(cx + 1, cy + 20);
+    ctx.lineTo(cx - 4, cy + 32);
+    ctx.lineTo(cx + 9, cy + 17);
+    ctx.lineTo(cx + 2, cy + 17);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  if (isSnow) {
+    ctx.fillStyle = '#e0f2fe';
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.arc(cx + i * 12, cy + 21, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+export class DeskWeatherRenderer {
+  public canvas: HTMLCanvasElement;
+  public texture: THREE.CanvasTexture;
+  private ctx: CanvasRenderingContext2D;
+  private lastKey = '';
+
+  constructor(maxAnisotropy: number) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 512;
+    this.canvas.height = 256;
+    this.ctx = this.canvas.getContext('2d')!;
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.anisotropy = maxAnisotropy;
+  }
+
+  public update(
+    weather: import('../types/desktop').RoomWeatherData | null,
+    useFahrenheit: boolean
+  ) {
+    const key = weather
+      ? `${weather.roomLabel}|${weather.locationLabel}|${weather.tempC}|${weather.conditionType}|${weather.loading}|${weather.error ?? ''}|${useFahrenheit}|${weather.forecast.length}`
+      : 'empty';
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+
+    const ctx = this.ctx;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#0c1322');
+    bg.addColorStop(1, '#14192a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+
+    if (!weather || weather.loading) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.fillText('ROOM WEATHER FORECAST', 24, 42);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(
+        weather ? `Syncing ${weather.locationLabel}...` : 'Connecting live forecast...',
+        24,
+        122
+      );
+      this.texture.needsUpdate = true;
+      return;
+    }
+
+    if (weather.error) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '700 18px "JetBrains Mono", monospace';
+      ctx.fillText(`${weather.roomLabel.toUpperCase()} · ${weather.locationLabel}`, 24, 40);
+      ctx.fillStyle = '#fca5a5';
+      ctx.font = '500 18px "Plus Jakarta Sans", sans-serif';
+      const lines = wrapTextLines(ctx, weather.error, w - 48, 3);
+      lines.forEach((l, idx) => ctx.fillText(l, 24, 96 + idx * 28));
+      this.texture.needsUpdate = true;
+      return;
+    }
+
+    // Header
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '700 16px "JetBrains Mono", monospace';
+    ctx.fillText(
+      `${weather.roomLabel.toUpperCase()} · ${weather.locationLabel.toUpperCase()}`,
+      22,
+      34
+    );
+
+    // Icon + Temp
+    drawWeatherGlyph(ctx, 64, 98, weather.conditionType, weather.isDaytime);
+
+    const fmtTemp = (c: number) =>
+      useFahrenheit ? `${Math.round((c * 9) / 5 + 32)}°F` : `${Math.round(c)}°C`;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 54px "Outfit", sans-serif';
+    ctx.fillText(fmtTemp(weather.tempC), 112, 114);
+
+    // Condition & Metrics
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 21px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(weather.conditionText.slice(0, 22), 265, 86);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 15px "JetBrains Mono", monospace';
+    ctx.fillText(
+      `HUM ${weather.humidity}%  WIND ${Math.round(weather.windKmh)}km/h`,
+      265,
+      118
+    );
+
+    // 3-Day Mini Forecast Strip
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fillRect(18, 152, w - 36, 78);
+
+    const days = weather.forecast.slice(0, 3);
+    const colW = (w - 36) / Math.max(days.length, 1);
+    days.forEach((d, idx) => {
+      const x = 28 + idx * colW;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '700 15px "JetBrains Mono", monospace';
+      ctx.fillText(d.dateLabel, x, 178);
+
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '600 17px "Outfit", sans-serif';
+      const hi = useFahrenheit ? Math.round((d.maxTempC * 9) / 5 + 32) : Math.round(d.maxTempC);
+      const lo = useFahrenheit ? Math.round((d.minTempC * 9) / 5 + 32) : Math.round(d.minTempC);
+      ctx.fillText(`${hi}°/${lo}°`, x, 206);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`${d.precipChance}%`, x + 88, 206);
+    });
 
     this.texture.needsUpdate = true;
   }

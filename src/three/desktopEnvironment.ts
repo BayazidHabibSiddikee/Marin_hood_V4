@@ -1,11 +1,18 @@
 import * as THREE from 'three';
-import type { DesktopItem, TvState, WallpaperThemeId } from '../types/desktop';
+import type {
+  DesktopItem,
+  PhysicalGameOverlay,
+  RoomWeatherData,
+  TvState,
+  WallpaperThemeId,
+} from '../types/desktop';
 import { INITIAL_TV_STATE, WORKSPACE_ROOMS } from '../data/initialDesktop';
 import {
   createContactShadowTexture,
   createDesktopSurfaceTexture,
   createObjectBodyTexture,
   DeskClockRenderer,
+  DeskWeatherRenderer,
   TvScreenRenderer,
 } from './textures';
 
@@ -32,6 +39,7 @@ export class DesktopEnvironment {
   public itemsGroup: THREE.Group;
   public tvScreen: TvScreenRenderer;
   public deskClock: DeskClockRenderer;
+  public deskWeather: DeskWeatherRenderer;
 
   private deskSurfaceMat: THREE.MeshStandardMaterial;
   private rugMat: THREE.MeshStandardMaterial;
@@ -50,6 +58,24 @@ export class DesktopEnvironment {
   private maxAnisotropy: number;
   private contactShadowTex: THREE.CanvasTexture;
 
+  private weatherData: RoomWeatherData | null = null;
+  private useFahrenheit = false;
+  private weatherOrbMesh: THREE.Mesh | null = null;
+  private poolWaterMesh: THREE.Mesh | null = null;
+  private poolFloatieMesh: THREE.Mesh | null = null;
+  private stoveBurnerMat: THREE.MeshStandardMaterial | null = null;
+  private streamRingLight: THREE.Mesh;
+
+  // 3D Physical Game Floor Overlay (Snake / Room Chase / Catch Hearts)
+  private gameArenaGroup: THREE.Group;
+  private snakeTilePool: THREE.Mesh[] = [];
+  private snakeHeadMat: THREE.MeshStandardMaterial;
+  private snakeBodyMat: THREE.MeshStandardMaterial;
+  private appleMesh: THREE.Group;
+  private beaconGroup: THREE.Group;
+  private beaconCrystal: THREE.Mesh;
+  private activeGameOverlay: PhysicalGameOverlay | null = null;
+
   constructor(maxAnisotropy: number) {
     this.maxAnisotropy = maxAnisotropy;
     this.group = new THREE.Group();
@@ -60,6 +86,7 @@ export class DesktopEnvironment {
     this.tvScreen = new TvScreenRenderer(maxAnisotropy);
     this.tvScreen.update(0, INITIAL_TV_STATE);
     this.deskClock = new DeskClockRenderer(maxAnisotropy);
+    this.deskWeather = new DeskWeatherRenderer(maxAnisotropy);
 
     // 1. Open Atmospheric Sky Dome
     const skyGeo = new THREE.SphereGeometry(55, 32, 20);
@@ -92,7 +119,7 @@ export class DesktopEnvironment {
     });
     this.group.add(new THREE.Mesh(skyGeo, this.skyMat));
 
-    // 2. Floating PC Desktop Stage (Top surface at y = 0)
+    // 2. Floating PC Desktop Stage (Top surface at y = 0, clickable for Go-Anywhere walking)
     const deskTex = createDesktopSurfaceTexture(
       defaultRoom.deskColor,
       defaultRoom.gridColor,
@@ -106,6 +133,8 @@ export class DesktopEnvironment {
     const deskPlate = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.24, 8.6), this.deskSurfaceMat);
     deskPlate.position.set(0, -0.12, 0);
     deskPlate.receiveShadow = true;
+    deskPlate.layers.enable(1);
+    deskPlate.userData.desktopFloor = true;
     this.group.add(deskPlate);
 
     const rimMat = new THREE.MeshStandardMaterial({
@@ -123,7 +152,7 @@ export class DesktopEnvironment {
     rightRail.position.set(6.45, -0.11, 0);
     this.group.add(frontRail, backRail, leftRail, rightRail);
 
-    // 3. Marin's Browser TV Lounge Corner (Right side of desktop)
+    // 3. Marin's Browser TV & Stream Lounge Corner (Right side of desktop)
     const loungeGroup = new THREE.Group();
     loungeGroup.position.set(3.2, 0, -0.5);
     this.group.add(loungeGroup);
@@ -244,7 +273,17 @@ export class DesktopEnvironment {
     this.lampPointLight.position.set(1.5, 1.72, -0.45);
     loungeGroup.add(lampBase, lampPole, lampShade, lampBulb, this.lampPointLight);
 
-    // 4. Build 6 Switchable Room Workspace Prop Groups
+    // Live Stream Ring Light Rig (visible when streaming)
+    this.streamRingLight = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.03, 12, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+    );
+    this.streamRingLight.position.set(0.95, 1.65, 1.25);
+    this.streamRingLight.rotation.y = -0.55;
+    this.streamRingLight.visible = false;
+    this.group.add(this.streamRingLight);
+
+    // 4. Build 9 Switchable Room Workspace Prop Groups
     this.buildRoomPropGroups();
 
     // 5. Instanced Ambient Bokeh Dust Motes
@@ -291,6 +330,73 @@ export class DesktopEnvironment {
         maxLife: 1,
       });
     }
+
+    // 7. 3D Physical Game Arena Overlay
+    this.gameArenaGroup = new THREE.Group();
+    this.gameArenaGroup.visible = false;
+    this.group.add(this.gameArenaGroup);
+
+    this.snakeHeadMat = new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      emissive: 0xe11d48,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+    });
+    this.snakeBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x059669,
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+    });
+    const tileGeo = new THREE.BoxGeometry(0.62, 0.14, 0.62);
+    for (let i = 0; i < 48; i++) {
+      const m = new THREE.Mesh(tileGeo, i === 0 ? this.snakeHeadMat : this.snakeBodyMat);
+      m.visible = false;
+      m.castShadow = true;
+      this.gameArenaGroup.add(m);
+      this.snakeTilePool.push(m);
+    }
+
+    this.appleMesh = new THREE.Group();
+    const appleOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 16, 16),
+      new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+        roughness: 0.2,
+      })
+    );
+    const appleHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.36, 0.03, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfde047 })
+    );
+    appleHalo.rotation.x = Math.PI / 2;
+    appleHalo.position.y = -0.18;
+    this.appleMesh.add(appleOrb, appleHalo);
+    this.appleMesh.visible = false;
+    this.gameArenaGroup.add(this.appleMesh);
+
+    this.beaconGroup = new THREE.Group();
+    const beaconRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.045, 10, 32),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    beaconRing.rotation.x = Math.PI / 2;
+    beaconRing.position.y = 0.06;
+    this.beaconCrystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.26, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xf472b6,
+        emissive: 0xec4899,
+        emissiveIntensity: 0.9,
+        roughness: 0.15,
+      })
+    );
+    this.beaconCrystal.position.y = 0.58;
+    this.beaconGroup.add(beaconRing, this.beaconCrystal);
+    this.beaconGroup.visible = false;
+    this.gameArenaGroup.add(this.beaconGroup);
   }
 
   private buildRoomPropGroups() {
@@ -299,13 +405,143 @@ export class DesktopEnvironment {
       roughness: 0.35,
       metalness: 0.75,
     });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.16,
+      metalness: 0.9,
+    });
 
-    // Room 1: Desktop Hood (clean minimal desk)
+    // Room 1: Desktop Hood
     const hoodGroup = new THREE.Group();
     this.roomPropGroups.set('desktop_hood', hoodGroup);
     this.group.add(hoodGroup);
 
-    // Room 2: Cosplay Sewing Atelier (mannequin + fabric rolls + sewing table)
+    // Room 2: Swimming Pool (shimmering water deck + coping + chrome ladder + floatie + deck chair)
+    const pool = new THREE.Group();
+    pool.position.set(-0.3, 0, -3.15);
+
+    const copingMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+    const poolDeckFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.1, 2.35), copingMat);
+    poolDeckFrame.position.y = 0.04;
+    poolDeckFrame.receiveShadow = true;
+
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.45,
+      roughness: 0.12,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.poolWaterMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.95), waterMat);
+    this.poolWaterMesh.rotation.x = -Math.PI / 2;
+    this.poolWaterMesh.position.y = 0.095;
+
+    // Chrome pool ladder
+    for (const rx of [-2.2, -1.85]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 10), chromeMat);
+      rail.position.set(rx, 0.36, 1.05);
+      pool.add(rail);
+    }
+    const rung = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.035, 0.06), chromeMat);
+    rung.position.set(-2.025, 0.55, 1.05);
+
+    // Pink pool floatie ring
+    this.poolFloatieMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38, 0.13, 14, 28),
+      new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.25 })
+    );
+    this.poolFloatieMesh.rotation.x = Math.PI / 2;
+    this.poolFloatieMesh.position.set(1.15, 0.16, 0.1);
+
+    // Deck lounge chair
+    const chairBase = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.12, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 })
+    );
+    chairBase.position.set(-4.3, 0.18, 0.5);
+    chairBase.rotation.y = 0.35;
+    const chairBack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.1, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5 })
+    );
+    chairBack.position.set(-4.75, 0.36, 0.33);
+    chairBack.rotation.y = 0.35;
+    chairBack.rotation.z = -0.55;
+
+    pool.add(poolDeckFrame, this.poolWaterMesh, rung, this.poolFloatieMesh, chairBase, chairBack);
+    pool.visible = false;
+    this.roomPropGroups.set('swimming_pool', pool);
+    this.group.add(pool);
+
+    // Room 3: Executive Office Room (whiteboard + office workstation + filing cabinet)
+    const office = new THREE.Group();
+    office.position.set(-0.3, 0, -3.45);
+    const wbFrame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 0.08), darkMetal);
+    wbFrame.position.set(0, 1.15, -0.1);
+    const wbBoard = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.42, 1.18),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 })
+    );
+    wbBoard.position.set(0, 1.15, -0.055);
+    const deskBlock = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.42, 0.72),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45 })
+    );
+    deskBlock.position.set(0, 0.21, 0.35);
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.95, 0.58), darkMetal);
+    cabinet.position.set(-1.65, 0.48, 0.15);
+    const officeMonitor = new THREE.Mesh(
+      new THREE.BoxGeometry(1.05, 0.58, 0.05),
+      new THREE.MeshStandardMaterial({
+        color: 0x6366f1,
+        emissive: 0x4f46e5,
+        emissiveIntensity: 0.65,
+      })
+    );
+    officeMonitor.position.set(0, 0.76, 0.28);
+    office.add(wbFrame, wbBoard, deskBlock, cabinet, officeMonitor);
+    office.visible = false;
+    this.roomPropGroups.set('office_room', office);
+    this.group.add(office);
+
+    // Room 4: Cooking Kitchen Room (culinary island + induction burners + pot + utensil rack)
+    const kitchen = new THREE.Group();
+    kitchen.position.set(-0.35, 0, -3.35);
+    const counterBase = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.76, 0.92),
+      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.65 })
+    );
+    counterBase.position.y = 0.38;
+    const marbleTop = new THREE.Mesh(
+      new THREE.BoxGeometry(2.92, 0.08, 1.0),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.25 })
+    );
+    marbleTop.position.y = 0.8;
+    this.stoveBurnerMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.9,
+    });
+    const burner1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.02, 8, 24), this.stoveBurnerMat);
+    burner1.rotation.x = Math.PI / 2;
+    burner1.position.set(-0.55, 0.85, 0);
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.2, 18), chromeMat);
+    pot.position.set(-0.55, 0.96, 0);
+    const cuttingBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.04, 0.38),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 })
+    );
+    cuttingBoard.position.set(0.55, 0.86, 0.08);
+    const hoodShelf = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.32), darkMetal);
+    hoodShelf.position.set(0, 1.78, -0.2);
+    kitchen.add(counterBase, marbleTop, burner1, pot, cuttingBoard, hoodShelf);
+    kitchen.visible = false;
+    this.roomPropGroups.set('cooking_room', kitchen);
+    this.group.add(kitchen);
+
+    // Room 5: Cosplay Sewing Atelier
     const atelier = new THREE.Group();
     atelier.position.set(-5.15, 0, -3.1);
     const manBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.05, 16), darkMetal);
@@ -335,7 +571,7 @@ export class DesktopEnvironment {
     this.roomPropGroups.set('cosplay_atelier', atelier);
     this.group.add(atelier);
 
-    // Room 3: Neon Gaming Loft (dual curved monitors + speaker towers)
+    // Room 6: Neon Gaming Loft
     const gaming = new THREE.Group();
     gaming.position.set(-0.2, 0, -3.5);
     const deskStand = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.14, 0.65), darkMetal);
@@ -370,7 +606,7 @@ export class DesktopEnvironment {
     this.roomPropGroups.set('gaming_loft', gaming);
     this.group.add(gaming);
 
-    // Room 4: Sakura Terrace (cherry blossom tree branch + stone lantern)
+    // Room 7: Sakura Terrace
     const sakura = new THREE.Group();
     sakura.position.set(-5.2, 0, -3.2);
     const trunk = new THREE.Mesh(
@@ -404,7 +640,7 @@ export class DesktopEnvironment {
     this.roomPropGroups.set('sakura_balcony', sakura);
     this.group.add(sakura);
 
-    // Room 5: Study Library (bookshelf + manga stacks + warm desk mug)
+    // Room 8: Study Library
     const library = new THREE.Group();
     library.position.set(-0.5, 0, -3.55);
     const oakMat = new THREE.MeshStandardMaterial({ color: 0x4b3222, roughness: 0.72 });
@@ -425,7 +661,7 @@ export class DesktopEnvironment {
     this.roomPropGroups.set('study_library', library);
     this.group.add(library);
 
-    // Room 6: Idol Concert Stage (lighting truss + glowing stage ring)
+    // Room 9: Idol Concert Stage
     const stage = new THREE.Group();
     const stageRing = new THREE.Mesh(
       new THREE.TorusGeometry(2.4, 0.055, 10, 48),
@@ -463,7 +699,7 @@ export class DesktopEnvironment {
       if (existing) {
         existing.item = item;
         existing.group.position.set(item.position[0], 0, item.position[2]);
-        if (item.kind !== 'clock') {
+        if (item.kind !== 'clock' && item.kind !== 'weather') {
           const newTex = createObjectBodyTexture(
             item.name,
             item.kind,
@@ -537,7 +773,6 @@ export class DesktopEnvironment {
     let bodyMat: THREE.MeshStandardMaterial;
 
     if (item.kind === 'clock') {
-      // Composite 3D Digital Table Clock displaying real local Date & Time
       bodyMat = new THREE.MeshStandardMaterial({
         map: this.deskClock.texture,
         emissiveMap: this.deskClock.texture,
@@ -558,6 +793,44 @@ export class DesktopEnvironment {
       face.rotation.x = -0.18;
 
       modelGroup.add(stand, body, face);
+    } else if (item.kind === 'weather') {
+      bodyMat = new THREE.MeshStandardMaterial({
+        map: this.deskWeather.texture,
+        emissiveMap: this.deskWeather.texture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.9,
+        roughness: 0.18,
+      });
+
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.42, 0.06, 20),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.25, metalness: 0.85 })
+      );
+      base.position.y = 0.03;
+
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.1), darkMat);
+      neck.position.set(0, 0.1, -0.04);
+
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.52, 0.12), darkMat);
+      housing.position.set(0, 0.34, 0);
+      housing.rotation.x = -0.2;
+      housing.castShadow = true;
+
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), bodyMat);
+      face.position.set(0, 0.35, 0.065);
+      face.rotation.x = -0.2;
+
+      const orbMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+        roughness: 0.18,
+        metalness: 0.1,
+      });
+      this.weatherOrbMesh = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 16), orbMat);
+      this.weatherOrbMesh.position.set(0.45, 0.63, 0.02);
+
+      modelGroup.add(base, neck, housing, face, this.weatherOrbMesh);
     } else {
       const bodyTex = createObjectBodyTexture(
         item.name,
@@ -655,6 +928,45 @@ export class DesktopEnvironment {
     }
   }
 
+  public setLivestreamRig(isLive: boolean) {
+    this.streamRingLight.visible = isLive;
+  }
+
+  public setGameOverlay(overlay: PhysicalGameOverlay | null) {
+    this.activeGameOverlay = overlay;
+    if (!overlay || !overlay.active) {
+      this.gameArenaGroup.visible = false;
+      return;
+    }
+    this.gameArenaGroup.visible = true;
+
+    const cells = overlay.snakeCells ?? [];
+    for (let i = 0; i < this.snakeTilePool.length; i++) {
+      const m = this.snakeTilePool[i];
+      if (i < cells.length) {
+        m.visible = true;
+        m.material = i === 0 ? this.snakeHeadMat : this.snakeBodyMat;
+        m.position.set(cells[i][0], 0.08, cells[i][1]);
+      } else {
+        m.visible = false;
+      }
+    }
+
+    if (overlay.foodCell) {
+      this.appleMesh.visible = true;
+      this.appleMesh.position.set(overlay.foodCell[0], 0.34, overlay.foodCell[1]);
+    } else {
+      this.appleMesh.visible = false;
+    }
+
+    if (overlay.beaconPos) {
+      this.beaconGroup.visible = true;
+      this.beaconGroup.position.set(overlay.beaconPos[0], 0, overlay.beaconPos[1]);
+    } else {
+      this.beaconGroup.visible = false;
+    }
+  }
+
   public spawnBurst(x: number, y: number, z: number) {
     let spawned = 0;
     for (const p of this.burstPool) {
@@ -694,9 +1006,64 @@ export class DesktopEnvironment {
     }
   }
 
+  public setWeatherData(weather: RoomWeatherData | null, useFahrenheit: boolean) {
+    this.weatherData = weather;
+    this.useFahrenheit = useFahrenheit;
+    this.deskWeather.update(weather, useFahrenheit);
+    if (this.weatherOrbMesh && weather && !weather.loading && !weather.error) {
+      const mat = this.weatherOrbMesh.material as THREE.MeshStandardMaterial;
+      const t = weather.conditionType.toUpperCase();
+      if (t.includes('THUNDER') || t.includes('STORM')) {
+        mat.color.setHex(0xa855f7);
+        mat.emissive.setHex(0x9333ea);
+      } else if (t.includes('RAIN') || t.includes('SHOWER') || t.includes('DRIZZLE')) {
+        mat.color.setHex(0x38bdf8);
+        mat.emissive.setHex(0x0284c7);
+      } else if (t.includes('SNOW')) {
+        mat.color.setHex(0xe0f2fe);
+        mat.emissive.setHex(0x7dd3fc);
+      } else if (t.includes('CLOUD') || t.includes('OVERCAST')) {
+        mat.color.setHex(0x94a3b8);
+        mat.emissive.setHex(0x475569);
+      } else {
+        mat.color.setHex(weather.isDaytime ? 0xfbbf24 : 0x818cf8);
+        mat.emissive.setHex(weather.isDaytime ? 0xf59e0b : 0x4f46e5);
+      }
+    }
+  }
+
   public update(delta: number, elapsed: number, tvState: TvState) {
     this.tvScreen.update(elapsed, tvState);
     this.deskClock.update();
+    this.deskWeather.update(this.weatherData, this.useFahrenheit);
+    if (this.weatherOrbMesh) {
+      this.weatherOrbMesh.position.y = 0.63 + Math.sin(elapsed * 2.4) * 0.025;
+    }
+    if (this.activeRoomId === 'swimming_pool' && this.poolWaterMesh && this.poolFloatieMesh) {
+      const wMat = this.poolWaterMesh.material as THREE.MeshStandardMaterial;
+      wMat.emissiveIntensity = 0.4 + Math.sin(elapsed * 2.2) * 0.14;
+      this.poolFloatieMesh.position.y = 0.16 + Math.sin(elapsed * 2.0) * 0.02;
+      this.poolFloatieMesh.rotation.z = Math.sin(elapsed * 0.7) * 0.15;
+    }
+    if (this.activeRoomId === 'cooking_room' && this.stoveBurnerMat) {
+      this.stoveBurnerMat.emissiveIntensity = 0.75 + Math.sin(elapsed * 4.0) * 0.25;
+    }
+    if (this.streamRingLight.visible) {
+      this.streamRingLight.scale.setScalar(1 + Math.sin(elapsed * 4.0) * 0.04);
+    }
+    if (this.gameArenaGroup.visible) {
+      if (this.appleMesh.visible) {
+        this.appleMesh.position.y = 0.32 + Math.sin(elapsed * 4.5) * 0.07;
+        this.appleMesh.rotation.y = elapsed * 2.2;
+      }
+      if (this.beaconGroup.visible) {
+        this.beaconCrystal.position.y = 0.56 + Math.sin(elapsed * 4.0) * 0.1;
+        this.beaconCrystal.rotation.y = elapsed * 2.6;
+        const s = 1 + Math.sin(elapsed * 5.0) * 0.08;
+        this.beaconGroup.scale.set(s, 1, s);
+      }
+    }
+
     this.tvScreenMat.emissiveIntensity = tvState.isOn ? 0.92 : 0.08;
     this.lampPointLight.intensity = tvState.isOn ? 1.8 : 1.1;
     this.lampBulbMat.emissiveIntensity = tvState.isOn ? 2.0 : 1.1;
@@ -744,6 +1111,7 @@ export class DesktopEnvironment {
   public dispose() {
     this.tvScreen.dispose();
     this.deskClock.dispose();
+    this.deskWeather.dispose();
     this.contactShadowTex.dispose();
     this.deskSurfaceMat.map?.dispose();
     this.deskSurfaceMat.dispose();
