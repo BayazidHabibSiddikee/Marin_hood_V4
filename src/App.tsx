@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { User } from 'firebase/auth';
 import { Heart, LayoutGrid, Layers, LogIn, LogOut, Radio } from 'lucide-react';
 import { MarinDesktopScene } from './three/MarinDesktopScene';
+import type { SpatialHitAction } from './three/webxrSpatialWindows';
 import {
   INITIAL_DESKTOP_ITEMS,
   INITIAL_LIVESTREAM_STATE,
@@ -13,6 +14,7 @@ import {
 } from './data/initialDesktop';
 import type {
   CameraPresetId,
+  CapturedPhoto,
   ChatMessage,
   DailyScheduleSlot,
   DesktopItem,
@@ -25,10 +27,14 @@ import type {
   MusicState,
   OpenWindow,
   PendingWorkspaceAction,
+  PhotoFilterId,
   PhysicalGameOverlay,
+  RoomWallSettings,
   RoomWeatherData,
+  SceneLightingSettings,
   TvCitation,
   TvState,
+  WallArtSlotId,
   WallpaperThemeId,
   WindowType,
   WorkspaceHubTab,
@@ -36,11 +42,19 @@ import type {
 } from './types/desktop';
 import { DesktopWindows } from './components/DesktopWindows';
 import { BottomDock } from './components/BottomDock';
+import { ScratchpadMemoWidget } from './components/ScratchpadMemoWidget';
 import { WorkspaceConfirmModal } from './components/WorkspaceConfirmModal';
 import type { WorkspaceSnapshot } from './components/WorkspaceHubPanel';
 import { soundEngine } from './utils/sound';
 import { WebcamMirrorTracker } from './utils/mirrorTracker';
 import { speakMarinVoice, stopMarinVoice } from './utils/voiceSpeech';
+import {
+  buildEffectiveGrade,
+  PHOTO_FILTER_PRESETS,
+  type GradeOverrides,
+} from './utils/photoFilters';
+import { DEFAULT_SCENE_LIGHTING } from './utils/sceneLighting';
+import { DEFAULT_WALL_SETTINGS, normalizeWallSettings } from './utils/wallFinishes';
 import {
   buildDailySchedule,
   getActiveScheduleSlot,
@@ -56,8 +70,12 @@ import {
 const STORAGE_KEY = 'marin_os_items_v2';
 const TV_STORAGE_KEY = 'marin_os_tv_v2';
 const THEME_STORAGE_KEY = 'marin_os_room_v3';
+const WALL_STORAGE_KEY = 'marin_os_walls_v1';
 const OUTFIT_STORAGE_KEY = 'marin_os_outfit_v2';
 const MODE_STORAGE_KEY = 'marin_os_mode_v1';
+const PHOTOS_STORAGE_KEY = 'marin_os_photos_v1';
+const SCRATCHPAD_FILE_KEY = 'marin_os_scratchpad_file_v1';
+const SCRATCHPAD_COLLAPSED_KEY = 'marin_os_scratchpad_collapsed_v1';
 
 const WINDOW_DEFAULTS: Record<WindowType, { width: number; height: number }> = {
   workspace: { width: 470, height: 500 },
@@ -65,6 +83,7 @@ const WINDOW_DEFAULTS: Record<WindowType, { width: number; height: number }> = {
   games: { width: 460, height: 510 },
   youtube_creator: { width: 460, height: 510 },
   schedule: { width: 450, height: 490 },
+  camera_booth: { width: 470, height: 530 },
   tv_browser: { width: 470, height: 470 },
   studio: { width: 460, height: 500 },
   brain: { width: 430, height: 460 },
@@ -79,6 +98,7 @@ const WINDOW_TITLES: Record<WindowType, string> = {
   games: 'Gaming Room (7 Physical Games)',
   youtube_creator: 'Daily YouTube Creator Studio',
   schedule: 'Time & Weather Routine',
+  camera_booth: 'Photo Filters & Screenshots',
   explorer: 'Desktop Files',
   editor: 'Editor',
   tv_browser: "Marin's TV Browser",
@@ -144,18 +164,27 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         let parsed = JSON.parse(saved) as DesktopItem[];
+        const hadDeskMemo = parsed.some((it) => it.id === 'desk-memo');
         for (const seedId of [
           'desk-clock',
           'desk-weather',
+          'desk-memo',
           'app-workspace',
           'app-livestream',
           'app-games',
           'app-youtube',
           'app-schedule',
+          'app-camera',
         ]) {
           const seedItem = INITIAL_DESKTOP_ITEMS.find((it) => it.id === seedId);
           if (seedItem && !parsed.some((it) => it.id === seedId)) {
             parsed = [...parsed, seedItem];
+          }
+        }
+        if (!hadDeskMemo) {
+          const scratchSeed = INITIAL_DESKTOP_ITEMS.find((it) => it.id === 'file-scratchpad');
+          if (scratchSeed && !parsed.some((it) => it.id === 'file-scratchpad')) {
+            parsed = [...parsed, scratchSeed];
           }
         }
         return parsed;
@@ -194,6 +223,22 @@ export default function App() {
     return 'desktop_hood';
   });
 
+  const [wallSettings, setWallSettings] = useState<RoomWallSettings>(() => {
+    try {
+      const raw = localStorage.getItem(WALL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<RoomWallSettings>;
+        if (parsed && parsed.finishId) {
+          return normalizeWallSettings(parsed);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return normalizeWallSettings(DEFAULT_WALL_SETTINGS);
+  });
+  const [focusedWallArtSlot, setFocusedWallArtSlot] = useState<WallArtSlotId | null>(null);
+
   const [outfit, setOutfit] = useState<MarinOutfitId>(() => {
     try {
       const saved = localStorage.getItem(OUTFIT_STORAGE_KEY) as MarinOutfitId | null;
@@ -229,13 +274,51 @@ export default function App() {
 
   const [activeCamera, setActiveCamera] = useState<CameraPresetId>('desktop');
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [scratchpadFileId, setScratchpadFileId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SCRATCHPAD_FILE_KEY) || 'file-scratchpad';
+    } catch {
+      return 'file-scratchpad';
+    }
+  });
+  const [memoCollapsed, setMemoCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SCRATCHPAD_COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [memoFocusSignal, setMemoFocusSignal] = useState(0);
   const [muted, setMuted] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [xrMode, setXrMode] = useState<'none' | 'vr' | 'ar'>('none');
+  const [xrGestureLabel, setXrGestureLabel] = useState<string | null>(null);
   const [xrSupport, setXrSupport] = useState<{ vr: boolean; ar: boolean }>({
     vr: false,
     ar: false,
   });
+  const [photoFilterId, setPhotoFilterId] = useState<PhotoFilterId>('natural');
+  const [photoIntensity, setPhotoIntensity] = useState(1);
+  const [photoOverrides, setPhotoOverrides] = useState<GradeOverrides>({});
+  const [capturedPhotos, setCapturedPhotos] = useState<CapturedPhoto[]>(() => {
+    try {
+      const saved = localStorage.getItem(PHOTOS_STORAGE_KEY);
+      if (saved) return JSON.parse(saved) as CapturedPhoto[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [shutterFlash, setShutterFlash] = useState(false);
+  const [sceneLighting, setSceneLighting] = useState<SceneLightingSettings>(
+    DEFAULT_SCENE_LIGHTING
+  );
+
+  const effectivePhotoGrade = useMemo(
+    () => buildEffectiveGrade(photoFilterId, photoIntensity, photoOverrides),
+    [photoFilterId, photoIntensity, photoOverrides]
+  );
+
   const [autonomousMode, setAutonomousMode] = useState(true);
   const [autoSchedule, setAutoSchedule] = useState(true);
   const [simWeather, setSimWeather] = useState<SimulatedWeatherPreset>('live');
@@ -292,6 +375,12 @@ export default function App() {
   mutedRef.current = muted;
   const voiceReplyRef = useRef(voiceReplyEnabled);
   voiceReplyRef.current = voiceReplyEnabled;
+  const effectiveGradeRef = useRef(effectivePhotoGrade);
+  effectiveGradeRef.current = effectivePhotoGrade;
+  const lightingRef = useRef(sceneLighting);
+  lightingRef.current = sceneLighting;
+  const wallSettingsRef = useRef(wallSettings);
+  wallSettingsRef.current = wallSettings;
 
   // Initialize Firebase + Google Workspace OAuth silently without blocking startup
   useEffect(() => {
@@ -485,8 +574,75 @@ export default function App() {
   }, [marinMode]);
 
   useEffect(() => {
+    sceneRef.current?.setPhotoGrade(effectivePhotoGrade);
+  }, [effectivePhotoGrade]);
+
+  useEffect(() => {
+    sceneRef.current?.setSceneLighting(sceneLighting);
+  }, [sceneLighting]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WALL_STORAGE_KEY, JSON.stringify(wallSettings));
+    } catch {
+      // ignore quota overflow
+    }
+    sceneRef.current?.setRoomWallSettings(wallSettings);
+  }, [wallSettings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PHOTOS_STORAGE_KEY, JSON.stringify(capturedPhotos.slice(0, 8)));
+    } catch {
+      // ignore quota overflow
+    }
+  }, [capturedPhotos]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCRATCHPAD_FILE_KEY, scratchpadFileId);
+    } catch {
+      // ignore
+    }
+  }, [scratchpadFileId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCRATCHPAD_COLLAPSED_KEY, String(memoCollapsed));
+    } catch {
+      // ignore
+    }
+  }, [memoCollapsed]);
+
+  useEffect(() => {
     sceneRef.current?.setLivestreamRig(livestreamState.isLive);
   }, [livestreamState.isLive]);
+
+  useEffect(() => {
+    sceneRef.current?.syncSpatialWindows({
+      windows,
+      themeId: wallpaperTheme,
+      outfitId: outfit,
+      modeId: marinMode,
+      tvState,
+      livestreamState,
+      weatherData,
+      useFahrenheit,
+      latestSpeech: speech,
+      activeGestureLabel: xrGestureLabel,
+    });
+  }, [
+    windows,
+    wallpaperTheme,
+    outfit,
+    marinMode,
+    tvState,
+    livestreamState,
+    weatherData,
+    useFahrenheit,
+    speech,
+    xrGestureLabel,
+  ]);
 
   // Real-time beat-sync dancer loop
   useEffect(() => {
@@ -843,6 +999,13 @@ export default function App() {
           setSpeech(`Table Clock says it’s ${formatted}!`);
           return;
         }
+        if (target.kind === 'memo') {
+          setMemoCollapsed(false);
+          setMemoFocusSignal((s) => s + 1);
+          sceneRef.current?.commandMarin('wave', 'happy');
+          setSpeech('Opened your Quick Scratchpad Memo — notes auto-save to Desktop Files!');
+          return;
+        }
         if (target.kind === 'weather') {
           const w = weatherRef.current;
           if (w && !w.loading && !w.error) {
@@ -871,6 +1034,8 @@ export default function App() {
           openWindow('youtube_creator', 'Daily YouTube Creator Studio', target.id);
         } else if (target.appType === 'schedule') {
           openWindow('schedule', 'Time & Weather Routine', target.id);
+        } else if (target.appType === 'camera_booth') {
+          openWindow('camera_booth', 'Photo Filters & Screenshots', target.id);
         } else if (target.kind === 'folder' || target.appType === 'explorer') {
           openWindow('explorer', 'Desktop Files', target.id);
         } else if (target.appType === 'studio') {
@@ -890,10 +1055,12 @@ export default function App() {
             ? 'Checking the clock on my table...'
             : target.kind === 'weather'
             ? 'Checking the weather station on my desk...'
+            : target.kind === 'memo'
+            ? 'Heading over to the scratchpad on my desk...'
             : `Walking over to ${target.name}...`
         );
         sceneRef.current.moveMarinToItem(topTarget, () => {
-          if (target.kind !== 'clock' && target.kind !== 'weather') {
+          if (target.kind !== 'clock' && target.kind !== 'weather' && target.kind !== 'memo') {
             setSpeech(`Opened ${target.name}!`);
           }
           triggerAction();
@@ -921,6 +1088,94 @@ export default function App() {
     }
   }, []);
 
+  const spatialActionHandlerRef = useRef<(action: SpatialHitAction) => void>(() => {});
+  spatialActionHandlerRef.current = (action: SpatialHitAction) => {
+    soundEngine.playTap(640);
+    if (action.kind === 'open_window') {
+      openWindow(action.windowType, WINDOW_TITLES[action.windowType]);
+      setSpeech(`Opened ${WINDOW_TITLES[action.windowType]} in VR/AR space!`);
+      return;
+    }
+    if (action.kind === 'focus_window') {
+      focusWindow(action.windowId);
+      return;
+    }
+    if (action.kind === 'minimize_window') {
+      minimizeWindow(action.windowId);
+      return;
+    }
+    if (action.kind === 'close_window') {
+      setWindows((prev) => prev.filter((w) => w.id !== action.windowId));
+      return;
+    }
+    if (action.kind === 'marin_dance') {
+      setAffection((a) => Math.min(100, a + 2));
+      setSpeech('Dancing right here beside you in VR/AR~');
+      return;
+    }
+    if (action.kind === 'capture_photo') {
+      handleCapture3dPhoto();
+      return;
+    }
+    if (action.kind === 'toggle_hand_menu_pin') {
+      setSpeech('Toggled Holographic Hand Menu pin / follow-hand mode!');
+      return;
+    }
+    if (action.kind === 'toggle_hand_menu_open') {
+      return;
+    }
+    if (action.kind === 'window_action') {
+      const { windowType, slot, windowId } = action;
+      focusWindow(windowId);
+      if (windowType === 'camera_booth') {
+        if (slot === 'a') {
+          handleCapture3dPhoto();
+        } else {
+          const ids = Object.keys(PHOTO_FILTER_PRESETS) as PhotoFilterId[];
+          const next = ids[(ids.indexOf(photoFilterId) + 1) % ids.length];
+          setPhotoFilterId(next);
+          setSpeech(`Switched filter to ${PHOTO_FILTER_PRESETS[next].label}!`);
+        }
+      } else if (windowType === 'studio') {
+        if (slot === 'a') {
+          const ids = Object.keys(MARIN_OUTFITS) as MarinOutfitId[];
+          const next = ids[(ids.indexOf(outfit) + 1) % ids.length];
+          setOutfit(next);
+          setSpeech(`Changed outfit to ${MARIN_OUTFITS[next].label}!`);
+        } else {
+          const ids = Object.keys(WORKSPACE_ROOMS) as WallpaperThemeId[];
+          const next = ids[(ids.indexOf(wallpaperTheme) + 1) % ids.length];
+          setWallpaperTheme(next);
+          setSpeech(`Switched room to ${WORKSPACE_ROOMS[next].label}!`);
+        }
+      } else if (windowType === 'livestream') {
+        if (slot === 'a') {
+          if (livestreamState.isLive) handleStopStream();
+          else handleStartStream('with_user', 'VR/AR Co-Host Stream', 'Hanging out in WebXR space!');
+        } else {
+          sceneRef.current?.commandMarin('cheer', 'excited');
+          setSpeech('Thank you for cheering on stream!');
+        }
+      } else if (windowType === 'tv_browser') {
+        if (slot === 'a') {
+          setTvState((prev) => ({ ...prev, isOn: !prev.isOn }));
+        } else {
+          setTvState((prev) => ({
+            ...prev,
+            isOn: true,
+            mode: 'lofi',
+            title: 'VR Lounge Lofi Beats',
+            summary: 'Ambient chillhop & synthwave playing on room TV.',
+          }));
+        }
+      } else if (slot === 'a') {
+        sceneRef.current?.commandMarin(windowType === 'games' ? 'idol_dance' : 'wave', 'happy');
+      } else {
+        sceneRef.current?.commandMarin(windowType === 'games' ? 'twirl_pose' : 'idol_dance', 'excited');
+      }
+    }
+  };
+
   // Mount Three.js scene immediately on startup
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -929,6 +1184,11 @@ export default function App() {
     const scene = new MarinDesktopScene(mountEl, {
       onTouchMarin: (zone) => handleTouchMarin(zone),
       onClickDesktopItem: (itemId) => handleOpenItem(itemId, true),
+      onClickWallArt: (slotId) => {
+        soundEngine.playTap(600);
+        setFocusedWallArtSlot(slotId);
+        openWindow('studio', WINDOW_TITLES.studio);
+      },
       onWalkToFloor: (x, z) => {
         soundEngine.playTap(520);
         setSpeech(`Walking over to (${x.toFixed(1)}, ${z.toFixed(1)})!`);
@@ -937,12 +1197,27 @@ export default function App() {
       onContextLostChange: (lost) => setContextLost(lost),
       onWebXrChange: (mode, err) => {
         setXrMode(mode);
+        if (mode === 'none') setXrGestureLabel(null);
         if (err) {
           setSpeech(err);
         } else if (mode === 'vr') {
-          setSpeech('Welcome inside VR with me! Look around and reach out anytime~');
+          setSpeech('VR Hand-Tracking ready! Pinch desktop windows, wave at me, or reach out to headpat~');
         } else if (mode === 'ar') {
-          setSpeech('AR Pass-through active! Now I’m standing right in your room~');
+          setSpeech('AR Hand-Tracking active! Reach out to touch me or pinch floating windows~');
+        }
+      },
+      onSpatialWindowAction: (action) => spatialActionHandlerRef.current(action),
+      onWebXrGesture: (gesture, label) => {
+        if (gesture === 'status') {
+          setXrGestureLabel(label ?? null);
+        } else if (gesture === 'wave') {
+          soundEngine.playTap(680);
+          setAffection((a) => Math.min(100, a + 1));
+          setSpeech('Ehehe~ Saw your wave! Hii right back at you!');
+        } else if (gesture === 'cheer') {
+          soundEngine.playHeadpat();
+          setAffection((a) => Math.min(100, a + 3));
+          setSpeech('Hands up together!! Yay, I love this energy~!');
         }
       },
     });
@@ -954,6 +1229,20 @@ export default function App() {
     scene.setMusicState(musicRef.current);
     scene.setWeatherData(weatherRef.current, useFahrenheitRef.current);
     scene.setLivestreamRig(livestreamRef.current.isLive);
+    scene.setPhotoGrade(effectiveGradeRef.current);
+    scene.setSceneLighting(lightingRef.current);
+    scene.setRoomWallSettings(wallSettingsRef.current);
+    const initMemo =
+      itemsRef.current.find((it) => it.kind === 'file' && it.id === scratchpadFileId) ??
+      itemsRef.current.find((it) => it.kind === 'file' && it.id === 'file-scratchpad') ??
+      itemsRef.current.find((it) => it.kind === 'file');
+    if (initMemo) {
+      const parentFolder = initMemo.parentId
+        ? itemsRef.current.find((f) => f.id === initMemo.parentId && f.kind === 'folder')
+        : null;
+      const label = parentFolder ? `${parentFolder.name}/${initMemo.name}` : initMemo.name;
+      scene.setMemoPreview(label, initMemo.content ?? '', 'Auto-saved');
+    }
     sceneRef.current = scene;
 
     void scene.getXrSupport().then(setXrSupport);
@@ -1232,6 +1521,66 @@ export default function App() {
             : it
         )
       );
+    },
+    []
+  );
+
+  const handleAutoSaveFile = useCallback((itemId: string, newContent: string) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              content: newContent,
+              updatedAt: new Date().toISOString(),
+              editedBy: 'user',
+            }
+          : it
+      )
+    );
+  }, []);
+
+  const handleCreateMemoFile = useCallback((initialContent = '# Quick Memo\n\n'): string => {
+    const existing = itemsRef.current;
+    const notesFolder = existing.find((it) => it.id === 'folder-notes' && it.kind === 'folder');
+    const parentId = notesFolder ? notesFolder.id : null;
+
+    let candidate = 'scratchpad.md';
+    if (existing.some((it) => it.kind === 'file' && it.parentId === parentId && it.name === candidate)) {
+      let idx = 2;
+      while (
+        existing.some(
+          (it) => it.kind === 'file' && it.parentId === parentId && it.name === `memo-${idx}.md`
+        )
+      ) {
+        idx += 1;
+      }
+      candidate = `memo-${idx}.md`;
+    }
+
+    const newId = `file-memo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    soundEngine.playFileEdit();
+    setItems((prev) => {
+      const spot = notesFolder ? notesFolder.position : computeNextDesktopSpot(prev);
+      const newFile: DesktopItem = {
+        id: newId,
+        name: candidate,
+        kind: 'file',
+        parentId,
+        content: initialContent,
+        accentColor: '#fbbf24',
+        position: spot,
+        updatedAt: new Date().toISOString(),
+        editedBy: 'user',
+      };
+      return [...prev, newFile];
+    });
+    return newId;
+  }, []);
+
+  const handleMemoPreviewSync = useCallback(
+    (fileLabel: string, content: string, statusLabel: string) => {
+      sceneRef.current?.setMemoPreview(fileLabel, content, statusLabel);
     },
     []
   );
@@ -1727,6 +2076,8 @@ export default function App() {
           } else {
             setSpeech('Checking the room weather forecast...');
           }
+        } else if (pick.kind === 'memo') {
+          setSpeech('Peeking at your Quick Scratchpad notes on the desk~');
         } else {
           setSpeech(`Checking out ${pick.name}...`);
         }
@@ -1743,8 +2094,67 @@ export default function App() {
     void sceneRef.current?.exitWebXR();
   }, []);
 
+  const triggerShutterEffect = useCallback(() => {
+    soundEngine.playCameraShutter();
+    setShutterFlash(true);
+    window.setTimeout(() => setShutterFlash(false), 160);
+  }, []);
+
+  const handleCapture3dPhoto = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    triggerShutterEffect();
+    const dataUrl = scene.captureLiveScreenshot(effectiveGradeRef.current);
+    if (!dataUrl) return;
+    const preset = PHOTO_FILTER_PRESETS[photoFilterId] ?? PHOTO_FILTER_PRESETS.natural;
+    const shot: CapturedPhoto = {
+      id: `${Date.now()}`,
+      dataUrl,
+      source: '3d_feed',
+      presetId: photoFilterId,
+      presetLabel: preset.label,
+      cameraPreset: activeCamera,
+      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    setCapturedPhotos((prev) => [shot, ...prev].slice(0, 8));
+    scene.commandMarin('twirl_pose', 'happy');
+    setSpeech(`Snapped "${preset.label}" photo! Open Photo to view or download~`);
+  }, [activeCamera, photoFilterId, triggerShutterEffect]);
+
+  const handleSaveWebcamPhoto = useCallback(
+    (dataUrl: string) => {
+      triggerShutterEffect();
+      const preset = PHOTO_FILTER_PRESETS[photoFilterId] ?? PHOTO_FILTER_PRESETS.natural;
+      const shot: CapturedPhoto = {
+        id: `${Date.now()}`,
+        dataUrl,
+        source: 'webcam',
+        presetId: photoFilterId,
+        presetLabel: preset.label,
+        cameraPreset: activeCamera,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setCapturedPhotos((prev) => [shot, ...prev].slice(0, 8));
+      setSpeech(`Captured live webcam shot with ${preset.label}!`);
+    },
+    [activeCamera, photoFilterId, triggerShutterEffect]
+  );
+
+  const handleDeletePhoto = useCallback((id: string) => {
+    setCapturedPhotos((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const handleResetPhotoGrade = useCallback(() => {
+    setPhotoFilterId('natural');
+    setPhotoIntensity(1);
+    setPhotoOverrides({});
+  }, []);
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b0c12]">
+      {shutterFlash && (
+        <div className="pointer-events-none fixed inset-0 z-50 bg-white/75 transition-opacity duration-150" />
+      )}
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -2056,6 +2466,60 @@ export default function App() {
           xrSupport={xrSupport}
           onEnterWebXR={handleEnterWebXR}
           onExitWebXR={handleExitWebXR}
+          activeCamera={activeCamera}
+          onSelectCamera={(preset) => {
+            setActiveCamera(preset);
+            sceneRef.current?.setCameraPreset(preset);
+          }}
+          photoFilterId={photoFilterId}
+          onSelectPhotoFilter={(fid) => {
+            setPhotoFilterId(fid);
+            setPhotoOverrides({});
+            setPhotoIntensity(1);
+          }}
+          photoIntensity={photoIntensity}
+          onChangePhotoIntensity={setPhotoIntensity}
+          photoOverrides={photoOverrides}
+          onChangePhotoOverride={(key, val) =>
+            setPhotoOverrides((prev) => ({ ...prev, [key]: val }))
+          }
+          onResetPhotoGrade={handleResetPhotoGrade}
+          effectivePhotoGrade={effectivePhotoGrade}
+          capturedPhotos={capturedPhotos}
+          onCapture3dPhoto={handleCapture3dPhoto}
+          onSaveWebcamPhoto={handleSaveWebcamPhoto}
+          onDeletePhoto={handleDeletePhoto}
+          sceneLighting={sceneLighting}
+          onChangeSceneLighting={setSceneLighting}
+          onResetSceneLighting={() => setSceneLighting(DEFAULT_SCENE_LIGHTING)}
+          wallSettings={wallSettings}
+          onChangeWallSettings={setWallSettings}
+          focusedWallArtSlot={focusedWallArtSlot}
+        />
+      )}
+
+      {/* Quick Scratchpad Memo Widget on Marin's Workspace Desk */}
+      {!dockCollapsed && (
+        <ScratchpadMemoWidget
+          items={items}
+          activeFileId={scratchpadFileId}
+          collapsed={memoCollapsed}
+          focusSignal={memoFocusSignal}
+          onSelectFile={setScratchpadFileId}
+          onToggleCollapse={() => {
+            setMemoCollapsed((prev) => {
+              const next = !prev;
+              if (!next) setMemoFocusSignal((s) => s + 1);
+              return next;
+            });
+          }}
+          onAutoSaveFile={handleAutoSaveFile}
+          onCreateMemoFile={handleCreateMemoFile}
+          onOpenInEditor={(fileId) => {
+            const target = itemsRef.current.find((it) => it.id === fileId);
+            openWindow('editor', target ? target.name : 'Editor', fileId);
+          }}
+          onPreviewSync={handleMemoPreviewSync}
         />
       )}
 
@@ -2096,6 +2560,17 @@ export default function App() {
         xrMode={xrMode}
         onEnterWebXR={handleEnterWebXR}
         onExitWebXR={handleExitWebXR}
+        onQuickSnapshot={handleCapture3dPhoto}
+        memoOpen={!memoCollapsed && !dockCollapsed}
+        onToggleMemo={() => {
+          setDockCollapsed(false);
+          if (memoCollapsed) {
+            setMemoCollapsed(false);
+            setMemoFocusSignal((s) => s + 1);
+          } else {
+            setMemoCollapsed(true);
+          }
+        }}
       />
 
       {/* Explicit Confirmation Modal before Workspace Sends/Mutations */}

@@ -79,6 +79,17 @@ export const INITIAL_DESKTOP_ITEMS: DesktopItem[] = [
 
   // Files inside folders
   {
+    id: 'file-scratchpad',
+    name: 'scratchpad.md',
+    kind: 'file',
+    parentId: 'folder-notes',
+    accentColor: '#fbbf24',
+    position: [-4.2, 0, 1.0],
+    updatedAt: '2026-12-18T05:00:00Z',
+    editedBy: 'user',
+    content: `# Quick Desk Memo\n\n- Film cosplay test shots\n- Check weather before terrace stream\n- Sync notes with Marin OS Files`,
+  },
+  {
     id: 'file-measurements',
     name: 'sizing.txt',
     kind: 'file',
@@ -145,6 +156,15 @@ export const INITIAL_DESKTOP_ITEMS: DesktopItem[] = [
 
   // Bottom desk row
   {
+    id: 'desk-memo',
+    name: 'Quick_Memo',
+    kind: 'memo',
+    parentId: null,
+    accentColor: '#fbbf24',
+    position: [-3.35, 0, 2.0],
+    updatedAt: '2026-12-18T05:00:00Z',
+  },
+  {
     id: 'app-youtube',
     name: 'YouTube',
     kind: 'app',
@@ -182,6 +202,16 @@ export const INITIAL_DESKTOP_ITEMS: DesktopItem[] = [
     appType: 'studio',
     accentColor: '#ec4899',
     position: [1.15, 0, 2.0],
+    updatedAt: '2026-12-17T10:00:00Z',
+  },
+  {
+    id: 'app-camera',
+    name: 'PhotoCam',
+    kind: 'app',
+    parentId: null,
+    appType: 'camera_booth',
+    accentColor: '#06b6d4',
+    position: [3.55, 0, -2.15],
     updatedAt: '2026-12-17T10:00:00Z',
   },
 

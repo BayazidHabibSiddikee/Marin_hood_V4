@@ -21,6 +21,8 @@ import {
   CalendarClock,
   Glasses,
   ScanEye,
+  Aperture,
+  StickyNote,
 } from 'lucide-react';
 import type {
   CameraPresetId,
@@ -55,6 +57,9 @@ interface BottomDockProps {
   xrMode: 'none' | 'vr' | 'ar';
   onEnterWebXR: (mode: 'immersive-vr' | 'immersive-ar') => void;
   onExitWebXR: () => void;
+  onQuickSnapshot: () => void;
+  memoOpen: boolean;
+  onToggleMemo: () => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -79,6 +84,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   xrMode,
   onEnterWebXR,
   onExitWebXR,
+  onQuickSnapshot,
+  memoOpen,
+  onToggleMemo,
 }) => {
   const tempBadge =
     weatherData && !weatherData.loading && !weatherData.error
@@ -171,6 +179,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             <span>Editor</span>
           </button>
           <button
+            onClick={onToggleMemo}
+            title="Toggle Quick Scratchpad Memo on desk"
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap ${
+              memoOpen
+                ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                : 'text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            <StickyNote className="h-3.5 w-3.5 text-amber-400" />
+            <span>Memo</span>
+          </button>
+          <button
             onClick={() => onOpenWindow('tv_browser')}
             className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap"
           >
@@ -213,6 +233,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             <span>Schedule</span>
           </button>
           <button
+            onClick={() => onOpenWindow('camera_booth')}
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap"
+          >
+            <Aperture className="h-3.5 w-3.5 text-cyan-400" />
+            <span>Photo</span>
+          </button>
+          <button
             onClick={() => onOpenWindow('brain')}
             className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 whitespace-nowrap"
           >
@@ -221,15 +248,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           </button>
         </div>
 
-        {/* Camera Presets */}
+        {/* Camera Presets + Quick Snapshot */}
         <div className="flex items-center gap-1 border-r border-white/10 pr-2">
           <Camera className="mr-0.5 h-3.5 w-3.5 text-slate-400 shrink-0" />
           {(
             [
               { id: 'desktop', label: 'Desk' },
               { id: 'marin', label: 'Marin' },
+              { id: 'portrait', label: 'Portrait' },
               { id: 'tv_lounge', label: 'TV' },
               { id: 'wallpaper', label: 'Wide' },
+              { id: 'overhead', label: 'Top' },
             ] as Array<{ id: CameraPresetId; label: string }>
           ).map((cam) => (
             <button
@@ -244,6 +273,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               {cam.label}
             </button>
           ))}
+          <button
+            onClick={onQuickSnapshot}
+            title="Take graded screenshot of Marin"
+            className="ml-0.5 flex items-center gap-1 rounded-md bg-cyan-600/25 px-2 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-600/45 whitespace-nowrap"
+          >
+            <Aperture className="h-3 w-3" />
+            <span>Snap</span>
+          </button>
         </div>
 
         {/* 9 Workspace Room Swatches */}

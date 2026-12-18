@@ -1,4 +1,4 @@
-export type DesktopItemKind = 'folder' | 'file' | 'app' | 'tv' | 'clock' | 'weather';
+export type DesktopItemKind = 'folder' | 'file' | 'app' | 'tv' | 'clock' | 'weather' | 'memo';
 
 export type MarinOutfitId =
   | 'school_uniform'
@@ -19,6 +19,65 @@ export type WallpaperThemeId =
   | 'sakura_balcony'
   | 'study_library'
   | 'stage_concert';
+
+export type RoomWallFinishId =
+  | 'room_default'
+  | 'exposed_brick'
+  | 'sakura_wallpaper'
+  | 'pastel_stripes'
+  | 'marble_wainscot'
+  | 'acoustic_hex'
+  | 'shoji_cedar'
+  | 'subway_tile'
+  | 'starry_damask'
+  | 'patterned_tile'
+  | 'custom_paint';
+
+export type RoomTilePatternId =
+  | 'subway'
+  | 'checker'
+  | 'herringbone'
+  | 'mosaic_hex'
+  | 'diamond'
+  | 'terrazzo';
+
+export type WallArtSlotId = 'back_right' | 'right_wall' | 'left_wall';
+
+export type WallArtworkPresetId =
+  | 'none'
+  | 'shizuku_edition'
+  | 'tokyo_sunset'
+  | 'botanical_monstera'
+  | 'minimal_bauhaus'
+  | 'sakura_ukiyoe'
+  | 'neon_arcade'
+  | 'starry_constellation'
+  | 'marin_polaroid'
+  | 'custom_upload';
+
+export type WallFrameStyleId =
+  | 'matte_black'
+  | 'museum_oak'
+  | 'brushed_brass'
+  | 'gallery_white'
+  | 'frameless_poster';
+
+export interface WallArtSlotConfig {
+  artworkId: WallArtworkPresetId;
+  frameStyle: WallFrameStyleId;
+  customImageDataUrl?: string | null;
+}
+
+export interface RoomWallSettings {
+  finishId: RoomWallFinishId;
+  customColor: string;
+  customWallpaperDataUrl?: string | null;
+  tilePattern?: RoomTilePatternId;
+  tileColorA?: string;
+  tileColorB?: string;
+  tileGroutColor?: string;
+  wallArt?: Partial<Record<WallArtSlotId, WallArtSlotConfig>>;
+}
 
 export type MarinModeId =
   | 'companion'
@@ -61,7 +120,13 @@ export type MarinActionType =
   | 'clean_work'
   | 'game_play';
 
-export type CameraPresetId = 'desktop' | 'marin' | 'tv_lounge' | 'wallpaper';
+export type CameraPresetId =
+  | 'desktop'
+  | 'marin'
+  | 'portrait'
+  | 'tv_lounge'
+  | 'wallpaper'
+  | 'overhead';
 
 export type WindowType =
   | 'explorer'
@@ -74,7 +139,8 @@ export type WindowType =
   | 'livestream'
   | 'games'
   | 'youtube_creator'
-  | 'schedule';
+  | 'schedule'
+  | 'camera_booth';
 
 export type WorkspaceHubTab = 'gmail' | 'drive' | 'meet' | 'forms';
 
@@ -102,7 +168,8 @@ export interface DesktopItem {
     | 'livestream'
     | 'games'
     | 'youtube_creator'
-    | 'schedule';
+    | 'schedule'
+    | 'camera_booth';
   accentColor: string;
   position: [number, number, number];
   updatedAt: string;
@@ -321,6 +388,67 @@ export interface PendingWorkspaceAction {
   details: string[];
   destructive?: boolean;
   execute: () => Promise<void>;
+}
+
+export type PhotoFilterId =
+  | 'natural'
+  | 'tokyo_sakura'
+  | 'golden_hour'
+  | 'kodak_film'
+  | 'cyber_akiba'
+  | 'cinematic_teal'
+  | 'shizuku_noir'
+  | 'vintage_vhs'
+  | 'moonlight_blue'
+  | 'dreamy_peach';
+
+export interface PhotoGradeSettings {
+  exposure: number; // -0.5 .. +0.5
+  contrast: number; // 0.6 .. 1.6
+  saturation: number; // 0 .. 1.8
+  temperature: number; // -1 .. +1 (cool blue <-> warm amber)
+  tint: number; // -1 .. +1 (green <-> magenta)
+  vignette: number; // 0 .. 1
+  grain: number; // 0 .. 0.35
+  fade: number; // 0 .. 0.35
+  shadowTint: [number, number, number]; // 0..1 RGB
+  shadowStrength: number; // 0 .. 0.6
+  highlightTint: [number, number, number]; // 0..1 RGB
+  highlightStrength: number; // 0 .. 0.6
+  intensity: number; // 0 .. 1
+}
+
+export interface PhotoFilterPreset {
+  id: PhotoFilterId;
+  label: string;
+  subtitle: string;
+  swatchColors: [string, string, string];
+  grade: Omit<PhotoGradeSettings, 'intensity'>;
+}
+
+export interface CapturedPhoto {
+  id: string;
+  dataUrl: string;
+  source: '3d_feed' | 'webcam';
+  presetId: PhotoFilterId;
+  presetLabel: string;
+  cameraPreset: CameraPresetId;
+  createdAt: string;
+}
+
+export type LightingMoodPresetId =
+  | 'studio'
+  | 'neon_night'
+  | 'stage_spot'
+  | 'warm_sunset'
+  | 'soft_day';
+
+export interface SceneLightingSettings {
+  ambientIntensity: number; // 0 .. 2.2
+  neonGlow: number; // 0 .. 2.5
+  spotlightIntensity: number; // 0 .. 3.0
+  neonColor: string; // '' means follow active room accent color
+  spotlightColor: string;
 }
 
 export interface DesktopMutationEvent {

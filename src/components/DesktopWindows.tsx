@@ -37,8 +37,16 @@ import {
   VolumeX,
   Glasses,
   ScanEye,
+  Aperture,
+  Paintbrush,
+  ImagePlus,
+  RotateCcw,
+  Grid3X3,
+  Frame,
 } from 'lucide-react';
 import type {
+  CameraPresetId,
+  CapturedPhoto,
   ChatMessage,
   DailyScheduleSlot,
   DesktopItem,
@@ -50,15 +58,32 @@ import type {
   MusicState,
   OpenWindow,
   PendingWorkspaceAction,
+  PhotoFilterId,
+  PhotoGradeSettings,
   PhysicalGameOverlay,
+  RoomWallSettings,
   RoomWeatherData,
+  SceneLightingSettings,
   TvState,
+  WallArtSlotId,
   WallpaperThemeId,
   WorkspaceHubTab,
   YoutubeVideoEntry,
 } from '../types/desktop';
 import { MARIN_MODES, MARIN_OUTFITS, WORKSPACE_ROOMS } from '../data/initialDesktop';
 import type { SimulatedWeatherPreset } from '../utils/dailySchedule';
+import type { GradeOverrides } from '../utils/photoFilters';
+import {
+  DEFAULT_WALL_ART,
+  DESIGNER_WALL_COLORS,
+  normalizeWallSettings,
+  ROOM_WALL_FINISHES,
+  TILE_COLOR_PALETTES,
+  TILE_PATTERN_OPTIONS,
+  WALL_ART_SLOTS,
+  WALL_ARTWORK_PRESETS,
+  WALL_FRAME_STYLES,
+} from '../utils/wallFinishes';
 import {
   isVoiceRecognitionSupported,
   MarinVoiceRecognizer,
@@ -69,6 +94,7 @@ import { LivestreamPanel } from './LivestreamPanel';
 import { GamingRoomPanel } from './GamingRoomPanel';
 import { YoutubeStudioPanel } from './YoutubeStudioPanel';
 import { SchedulePanel } from './SchedulePanel';
+import { PhotoStudioPanel } from './PhotoStudioPanel';
 
 interface DesktopWindowsProps {
   windows: OpenWindow[];
@@ -148,6 +174,26 @@ interface DesktopWindowsProps {
   xrSupport: { vr: boolean; ar: boolean };
   onEnterWebXR: (mode: 'immersive-vr' | 'immersive-ar') => void;
   onExitWebXR: () => void;
+  activeCamera: CameraPresetId;
+  onSelectCamera: (preset: CameraPresetId) => void;
+  photoFilterId: PhotoFilterId;
+  onSelectPhotoFilter: (id: PhotoFilterId) => void;
+  photoIntensity: number;
+  onChangePhotoIntensity: (value: number) => void;
+  photoOverrides: GradeOverrides;
+  onChangePhotoOverride: (key: keyof GradeOverrides, value: number) => void;
+  onResetPhotoGrade: () => void;
+  effectivePhotoGrade: PhotoGradeSettings;
+  capturedPhotos: CapturedPhoto[];
+  onCapture3dPhoto: () => void;
+  onSaveWebcamPhoto: (dataUrl: string) => void;
+  onDeletePhoto: (id: string) => void;
+  sceneLighting: SceneLightingSettings;
+  onChangeSceneLighting: (next: SceneLightingSettings) => void;
+  onResetSceneLighting: () => void;
+  wallSettings: RoomWallSettings;
+  onChangeWallSettings: (next: RoomWallSettings) => void;
+  focusedWallArtSlot?: WallArtSlotId | null;
 }
 
 export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
@@ -228,6 +274,26 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
   xrSupport,
   onEnterWebXR,
   onExitWebXR,
+  activeCamera,
+  onSelectCamera,
+  photoFilterId,
+  onSelectPhotoFilter,
+  photoIntensity,
+  onChangePhotoIntensity,
+  photoOverrides,
+  onChangePhotoOverride,
+  onResetPhotoGrade,
+  effectivePhotoGrade,
+  capturedPhotos,
+  onCapture3dPhoto,
+  onSaveWebcamPhoto,
+  onDeletePhoto,
+  sceneLighting,
+  onChangeSceneLighting,
+  onResetSceneLighting,
+  wallSettings,
+  onChangeWallSettings,
+  focusedWallArtSlot,
 }) => {
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [newItemName, setNewItemName] = useState('');
@@ -235,11 +301,35 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
   const [tvQueryInput, setTvQueryInput] = useState(tvState.query);
   const [ytUrlInput, setYtUrlInput] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [selectedArtSlot, setSelectedArtSlot] = useState<WallArtSlotId>('back_right');
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceInterim, setVoiceInterim] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const voiceRecognizerRef = useRef<MarinVoiceRecognizer | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (focusedWallArtSlot) {
+      setSelectedArtSlot(focusedWallArtSlot);
+    }
+  }, [focusedWallArtSlot]);
+
+  useEffect(() => {
+    setDraftContent((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        const current = items.find((it) => it.id === k);
+        if (!current || (current.content ?? '') === next[k]) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [items]);
 
   useEffect(() => {
     return () => {
@@ -438,6 +528,42 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
           );
         }
 
+        if (win.type === 'camera_booth') {
+          return (
+            <DesktopWindowFrame
+              key={win.id}
+              win={win}
+              icon={<Aperture className="h-4 w-4 text-cyan-400" />}
+              onFocus={onFocusWindow}
+              onMove={onMoveWindow}
+              onResize={onResizeWindow}
+              onMinimize={onMinimizeWindow}
+              onToggleMaximize={onToggleMaximizeWindow}
+              onClose={onCloseWindow}
+            >
+              <PhotoStudioPanel
+                activeCamera={activeCamera}
+                onSelectCamera={onSelectCamera}
+                activeFilterId={photoFilterId}
+                onSelectFilter={onSelectPhotoFilter}
+                intensity={photoIntensity}
+                onChangeIntensity={onChangePhotoIntensity}
+                overrides={photoOverrides}
+                onChangeOverride={onChangePhotoOverride}
+                onResetGrade={onResetPhotoGrade}
+                effectiveGrade={effectivePhotoGrade}
+                capturedPhotos={capturedPhotos}
+                onCapture3dPhoto={onCapture3dPhoto}
+                onSaveWebcamPhoto={onSaveWebcamPhoto}
+                onDeletePhoto={onDeletePhoto}
+                sceneLighting={sceneLighting}
+                onChangeSceneLighting={onChangeSceneLighting}
+                onResetSceneLighting={onResetSceneLighting}
+              />
+            </DesktopWindowFrame>
+          );
+        }
+
         if (win.type === 'weather') {
           return (
             <DesktopWindowFrame
@@ -563,7 +689,8 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
               it.parentId === selectedFolderId &&
               it.kind !== 'tv' &&
               it.kind !== 'clock' &&
-              it.kind !== 'weather'
+              it.kind !== 'weather' &&
+              it.kind !== 'memo'
           );
           const currentFolder = items.find((it) => it.id === selectedFolderId);
 
@@ -721,9 +848,15 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
                   <div className="flex items-center justify-end gap-2 border-t border-white/8 bg-[#121520] px-4 py-2.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        onSaveFile(file.id, draftContent[file.id] ?? file.content ?? '')
-                      }
+                      onClick={() => {
+                        const text = draftContent[file.id] ?? file.content ?? '';
+                        onSaveFile(file.id, text);
+                        setDraftContent((prev) => {
+                          const next = { ...prev };
+                          delete next[file.id];
+                          return next;
+                        });
+                      }}
                       className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
                     >
                       <Save className="h-3.5 w-3.5" />
@@ -1086,8 +1219,25 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
                       </button>
                     </div>
                   </div>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-slate-300">
+                    <div className="rounded-lg border border-white/8 bg-[#0b0e17] px-2 py-1">
+                      <span className="font-semibold text-cyan-300">Pinch / Trigger:</span> Tap or drag 3D windows & walk
+                    </div>
+                    <div className="rounded-lg border border-white/8 bg-[#0b0e17] px-2 py-1">
+                      <span className="font-semibold text-rose-300">Reach Out:</span> Physical headpat, high-five & poke
+                    </div>
+                    <div className="rounded-lg border border-white/8 bg-[#0b0e17] px-2 py-1">
+                      <span className="font-semibold text-amber-300">Open-Palm Wave:</span> Marin waves back
+                    </div>
+                    <div className="rounded-lg border border-white/8 bg-[#0b0e17] px-2 py-1">
+                      <span className="font-semibold text-emerald-300">Fist Grab / Two Hands:</span> Move windows / Idol cheer
+                    </div>
+                    <div className="col-span-2 rounded-lg border border-cyan-500/20 bg-[#0b0e17] px-2 py-1">
+                      <span className="font-semibold text-sky-300">Holo Hand Deck:</span> Floating holographic launcher follows your wrist for quick 1-pinch app launching & wrist orb toggling
+                    </div>
+                  </div>
                   <p className="mt-1.5 text-[10px] text-slate-400">
-                    Headset runtime status: VR {xrSupport.vr ? 'Ready' : 'Browser/Device Required'} · AR {xrSupport.ar ? 'Ready' : 'Browser/Device Required'}
+                    Headset runtime status: VR {xrSupport.vr ? 'Ready' : 'Browser/Device Required'} · AR {xrSupport.ar ? 'Ready' : 'Browser/Device Required'} · 25-Joint Hand Tracking Enabled
                   </p>
                 </div>
 
@@ -1125,6 +1275,490 @@ export const DesktopWindows: React.FC<DesktopWindowsProps> = ({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Custom Room Wall Textures & Wallpapers */}
+                <div className="rounded-xl border border-white/10 bg-[#0d1019] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                      <Paintbrush className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Room Walls & Wallpapers</span>
+                    </div>
+                    {wallSettings.finishId !== 'room_default' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeWallSettings({
+                            ...wallSettings,
+                            finishId: 'room_default',
+                          })
+                        }
+                        className="flex items-center gap-1 rounded-md bg-white/8 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-white/15 hover:text-white"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        <span>Auto</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ROOM_WALL_FINISHES.map((wf) => {
+                      const active = wallSettings.finishId === wf.id;
+                      return (
+                        <button
+                          key={wf.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeWallSettings({
+                              ...wallSettings,
+                              finishId: wf.id,
+                            })
+                          }
+                          className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'border-rose-400/70 bg-rose-500/15 text-white'
+                              : 'border-white/8 bg-[#121622] text-slate-300 hover:border-white/20'
+                          }`}
+                        >
+                          <span
+                            className="h-6 w-8 shrink-0 rounded border border-white/15"
+                            style={{
+                              background:
+                                wf.id === 'custom_paint' && wallSettings.customColor
+                                  ? wallSettings.customColor
+                                  : wf.id === 'patterned_tile'
+                                  ? `repeating-conic-gradient(${
+                                      wallSettings.tileColorA || '#e7ded3'
+                                    } 0% 25%, ${
+                                      wallSettings.tileColorB || '#5f8575'
+                                    } 0% 50%) 50% / 12px 12px`
+                                  : wf.previewBg,
+                              backgroundSize:
+                                wf.id === 'shoji_cedar' ? '10px 10px' : undefined,
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11px] font-semibold leading-tight">
+                              {wf.label}
+                            </div>
+                            <div className="truncate text-[10px] text-slate-400">
+                              {wf.materialTag}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Patterned Tile Studio (Pattern + Tile Color + Accent Color + Grout) */}
+                  <div className="mt-2.5 space-y-2 border-t border-white/8 pt-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
+                        <Grid3X3 className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Tile Pattern & Colors</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400">
+                        {
+                          (
+                            TILE_PATTERN_OPTIONS.find(
+                              (p) => p.id === (wallSettings.tilePattern ?? 'herringbone')
+                            ) ?? TILE_PATTERN_OPTIONS[2]
+                          ).label
+                        }
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1">
+                      {TILE_PATTERN_OPTIONS.map((pat) => {
+                        const active =
+                          wallSettings.finishId === 'patterned_tile' &&
+                          (wallSettings.tilePattern ?? 'herringbone') === pat.id;
+                        return (
+                          <button
+                            key={pat.id}
+                            type="button"
+                            onClick={() =>
+                              onChangeWallSettings({
+                                ...wallSettings,
+                                finishId: 'patterned_tile',
+                                tilePattern: pat.id,
+                              })
+                            }
+                            className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-emerald-400/75 bg-emerald-500/15 text-white'
+                                : 'border-white/8 bg-[#121622] text-slate-300 hover:border-white/20'
+                            }`}
+                          >
+                            {pat.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <label className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-[#121622] px-2 py-1 text-[10px] text-slate-300">
+                        <input
+                          type="color"
+                          value={wallSettings.tileColorA || '#e7ded3'}
+                          onChange={(e) =>
+                            onChangeWallSettings({
+                              ...wallSettings,
+                              finishId: 'patterned_tile',
+                              tileColorA: e.target.value,
+                            })
+                          }
+                          aria-label="Primary tile color"
+                          className="h-5 w-6 cursor-pointer rounded border border-white/15 bg-transparent p-0"
+                        />
+                        <span className="truncate">Tile A</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-[#121622] px-2 py-1 text-[10px] text-slate-300">
+                        <input
+                          type="color"
+                          value={wallSettings.tileColorB || '#5f8575'}
+                          onChange={(e) =>
+                            onChangeWallSettings({
+                              ...wallSettings,
+                              finishId: 'patterned_tile',
+                              tileColorB: e.target.value,
+                            })
+                          }
+                          aria-label="Accent tile color"
+                          className="h-5 w-6 cursor-pointer rounded border border-white/15 bg-transparent p-0"
+                        />
+                        <span className="truncate">Accent B</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-[#121622] px-2 py-1 text-[10px] text-slate-300">
+                        <input
+                          type="color"
+                          value={wallSettings.tileGroutColor || '#4c433e'}
+                          onChange={(e) =>
+                            onChangeWallSettings({
+                              ...wallSettings,
+                              finishId: 'patterned_tile',
+                              tileGroutColor: e.target.value,
+                            })
+                          }
+                          aria-label="Tile grout color"
+                          className="h-5 w-6 cursor-pointer rounded border border-white/15 bg-transparent p-0"
+                        />
+                        <span className="truncate">Grout</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {TILE_COLOR_PALETTES.map((pal) => {
+                        const isMatch =
+                          wallSettings.finishId === 'patterned_tile' &&
+                          (wallSettings.tileColorA || '').toLowerCase() ===
+                            pal.colorA.toLowerCase() &&
+                          (wallSettings.tileColorB || '').toLowerCase() ===
+                            pal.colorB.toLowerCase();
+                        return (
+                          <button
+                            key={pal.label}
+                            type="button"
+                            title={pal.label}
+                            onClick={() =>
+                              onChangeWallSettings({
+                                ...wallSettings,
+                                finishId: 'patterned_tile',
+                                tileColorA: pal.colorA,
+                                tileColorB: pal.colorB,
+                                tileGroutColor: pal.grout,
+                              })
+                            }
+                            className={`flex items-center gap-0.5 rounded-full border p-0.5 transition-transform ${
+                              isMatch
+                                ? 'scale-105 border-white'
+                                : 'border-white/20 hover:scale-105'
+                            }`}
+                            aria-label={pal.label}
+                          >
+                            <span
+                              className="h-3.5 w-3.5 rounded-full"
+                              style={{ backgroundColor: pal.colorA }}
+                            />
+                            <span
+                              className="h-3.5 w-3.5 rounded-full"
+                              style={{ backgroundColor: pal.colorB }}
+                            />
+                          </button>
+                        );
+                      })}
+                      <span className="ml-auto font-mono text-[10px] text-slate-400">
+                        {(wallSettings.tileColorB || '#5f8575').toUpperCase()}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Custom Wall Paint Color + Wallpaper Image Upload */}
+                  <div className="mt-2.5 space-y-2 border-t border-white/8 pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-slate-300">
+                        Custom Paint & Image Wallpaper
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <label className="flex cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-[#161b28] px-2 py-1 text-[10px] font-medium text-slate-200 hover:border-rose-400/50 hover:text-white">
+                          <ImagePlus className="h-3 w-3 text-rose-400" />
+                          <span>Upload Wallpaper</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === 'string') {
+                                  onChangeWallSettings({
+                                    ...wallSettings,
+                                    finishId: 'custom_paint',
+                                    customWallpaperDataUrl: reader.result,
+                                  });
+                                }
+                              };
+                              reader.readAsDataURL(file);
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                        </label>
+                        {wallSettings.customWallpaperDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeWallSettings({
+                                ...wallSettings,
+                                customWallpaperDataUrl: null,
+                              })
+                            }
+                            className="rounded-md bg-white/8 px-2 py-1 text-[10px] text-slate-300 hover:bg-white/15"
+                          >
+                            Clear Img
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={wallSettings.customColor}
+                        onChange={(e) =>
+                          onChangeWallSettings({
+                            ...wallSettings,
+                            finishId: 'custom_paint',
+                            customColor: e.target.value,
+                          })
+                        }
+                        aria-label="Pick custom room wall paint color"
+                        className="h-6 w-8 cursor-pointer rounded border border-white/15 bg-transparent p-0"
+                      />
+                      {DESIGNER_WALL_COLORS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          title={c.label}
+                          onClick={() =>
+                            onChangeWallSettings({
+                              ...wallSettings,
+                              finishId: 'custom_paint',
+                              customColor: c.hex,
+                            })
+                          }
+                          className={`h-5 w-5 rounded-full border transition-transform ${
+                            wallSettings.finishId === 'custom_paint' &&
+                            wallSettings.customColor.toLowerCase() === c.hex.toLowerCase()
+                              ? 'scale-110 border-white'
+                              : 'border-white/25 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: c.hex }}
+                          aria-label={c.label}
+                        />
+                      ))}
+                      <span className="ml-auto font-mono text-[10px] text-slate-400">
+                        {wallSettings.customColor.toUpperCase()}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Framed Artwork & Posters Decorator */}
+                  {(() => {
+                    const normalizedWalls = normalizeWallSettings(wallSettings);
+                    const slotCfg =
+                      normalizedWalls.wallArt?.[selectedArtSlot] ??
+                      DEFAULT_WALL_ART[selectedArtSlot];
+
+                    const updateSelectedSlot = (
+                      patch: Partial<typeof slotCfg>
+                    ) => {
+                      onChangeWallSettings({
+                        ...normalizedWalls,
+                        wallArt: {
+                          ...normalizedWalls.wallArt,
+                          [selectedArtSlot]: {
+                            ...slotCfg,
+                            ...patch,
+                          },
+                        },
+                      });
+                    };
+
+                    return (
+                      <div className="mt-2.5 space-y-2 border-t border-white/8 pt-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
+                            <Frame className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Framed Artwork & Posters</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeWallSettings({
+                                ...normalizedWalls,
+                                wallArt: { ...DEFAULT_WALL_ART },
+                              })
+                            }
+                            className="flex items-center gap-1 rounded-md bg-white/8 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-white/15 hover:text-white"
+                          >
+                            <RotateCcw className="h-2.5 w-2.5" />
+                            <span>Defaults</span>
+                          </button>
+                        </div>
+
+                        {/* Wall Slot Tabs */}
+                        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#121622] p-1">
+                          {WALL_ART_SLOTS.map((slot) => {
+                            const active = selectedArtSlot === slot.id;
+                            return (
+                              <button
+                                key={slot.id}
+                                type="button"
+                                onClick={() => setSelectedArtSlot(slot.id)}
+                                className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {slot.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Frame Finish Selector */}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {WALL_FRAME_STYLES.map((fs) => {
+                            const active = slotCfg.frameStyle === fs.id;
+                            return (
+                              <button
+                                key={fs.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSelectedSlot({ frameStyle: fs.id })
+                                }
+                                className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                                  active
+                                    ? 'border-amber-400/75 bg-amber-500/15 text-white'
+                                    : 'border-white/8 bg-[#121622] text-slate-300 hover:border-white/20'
+                                }`}
+                              >
+                                <span
+                                  className="h-2.5 w-2.5 rounded-sm border border-white/25"
+                                  style={{ backgroundColor: fs.swatchHex }}
+                                />
+                                <span className="whitespace-nowrap">{fs.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Artwork & Poster Gallery Grid */}
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {WALL_ARTWORK_PRESETS.map((art) => {
+                            const active = slotCfg.artworkId === art.id;
+                            return (
+                              <button
+                                key={art.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSelectedSlot({ artworkId: art.id })
+                                }
+                                className={`flex flex-col items-start rounded-lg border p-1.5 text-left transition-colors ${
+                                  active
+                                    ? 'border-amber-400 bg-amber-500/15 text-white'
+                                    : 'border-white/8 bg-[#121622] text-slate-300 hover:border-white/20'
+                                }`}
+                              >
+                                <span
+                                  className="mb-1 h-9 w-full rounded border border-white/15"
+                                  style={{ background: art.previewBg }}
+                                />
+                                <div className="w-full truncate text-[10px] font-semibold leading-tight">
+                                  {art.label}
+                                </div>
+                                <div className="w-full truncate text-[9px] text-slate-400">
+                                  {art.styleTag}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Custom Image Poster Upload for Selected Wall */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <span className="text-[10px] text-slate-400">
+                            {WALL_ART_SLOTS.find((s) => s.id === selectedArtSlot)?.subtitle}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <label className="flex cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-[#161b28] px-2 py-1 text-[10px] font-medium text-slate-200 hover:border-amber-400/50 hover:text-white">
+                              <ImagePlus className="h-3 w-3 text-amber-400" />
+                              <span>Upload Custom Art</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  const reader = new FileReader();
+                                  reader.onload = () => {
+                                    if (typeof reader.result === 'string') {
+                                      updateSelectedSlot({
+                                        artworkId: 'custom_upload',
+                                        customImageDataUrl: reader.result,
+                                      });
+                                    }
+                                  };
+                                  reader.readAsDataURL(file);
+                                  e.currentTarget.value = '';
+                                }}
+                              />
+                            </label>
+                            {slotCfg.artworkId === 'custom_upload' &&
+                              slotCfg.customImageDataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSelectedSlot({
+                                      artworkId:
+                                        DEFAULT_WALL_ART[selectedArtSlot].artworkId,
+                                      customImageDataUrl: null,
+                                    })
+                                  }
+                                  className="rounded-md bg-white/8 px-2 py-1 text-[10px] text-slate-300 hover:bg-white/15"
+                                >
+                                  Clear Art
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 7 Outfits */}

@@ -106,6 +106,29 @@ class ProceduralSoundEngine {
     osc.stop(now + 0.08);
   }
 
+  public playCameraShutter() {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [
+      { t: 0, f1: 1150, f2: 320, dur: 0.038, g: 0.1 },
+      { t: 0.048, f1: 860, f2: 240, dur: 0.042, g: 0.08 },
+    ].forEach((click) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(click.f1, now + click.t);
+      osc.frequency.exponentialRampToValueAtTime(click.f2, now + click.t + click.dur);
+      gain.gain.setValueAtTime(click.g, now + click.t);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + click.t + click.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + click.t);
+      osc.stop(now + click.t + click.dur + 0.01);
+    });
+  }
+
   public connectAudioElement(audioEl: HTMLAudioElement) {
     if (this.connectedElements.has(audioEl)) return;
     const ctx = this.ensureContext();
